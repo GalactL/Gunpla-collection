@@ -60,4 +60,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   app.server.listen(port, host, () => console.log(`Gunpla : http://${host === '127.0.0.1' ? 'localhost' : host}:${port} (données : ${dataDir})`));
   if (process.env.NODE_ENV !== 'test') app.startAutoUpdate();
+  let closing = false;
+  const shutdown = (signal) => {
+    if (closing) return;
+    closing = true;
+    console.log(`Signal ${signal} reçu, arrêt propre...`);
+    app.close().then(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
