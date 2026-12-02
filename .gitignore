@@ -8,3 +8,8 @@ docs/engineering/photos-bilan-des-essais.md
 
 # Configuration locale de l'outil de travail (non publiée)
 .gearbox/
+
+# Variables d'environnement locales (secrets)
+.env
+.env.*
+!.env.example
