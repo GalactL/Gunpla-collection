@@ -1,5 +1,6 @@
 import { PAGE, card, photoMedia, focusOrder, missTray, nextImage, shown, catalogueMain, editorHtml, emptyCollection, esc, gradeList, kitsLabel, ledger, parsePrice, priceDone, results, seriesOptions } from './render.js';
 import { chunks, fromCatalogue, keyOf, parseSaved } from './position.js';
+import './account.js'; // barre de connexion et droits : sans effet en mode local
 
 const $ = (s, r = document) => r.querySelector(s);
 const on = (type, sel, fn) =>
@@ -443,7 +444,16 @@ on('click', '[data-act=readall]', async (b) => {
 /* Photo upload: raw file body, PUT, one in flight per kit */
 const fileInput = $('#file');
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const UPLOAD_ERR = { 400: 'format accepté JPEG, PNG ou WebP.', 413: 'image trop volumineuse (8 Mo maximum).', 404: 'kit introuvable.' };
+const maxMo = () => (document.documentElement.dataset.mode === 'server' ? 2 : 8); // 2 Mo en mode serveur
+const UPLOAD_ERR = { 400: 'format accepté JPEG, PNG ou WebP.', 404: 'kit introuvable.', 401: 'connectez-vous pour ajouter une photo.', 403: 'action non autorisée.' };
+const uploadReason = (xhr) => {
+  if (xhr.status === 413) return `image trop volumineuse (${maxMo()} Mo maximum).`;
+  try {
+    const msg = JSON.parse(xhr.responseText)?.error;
+    if (msg) return msg;
+  } catch {}
+  return UPLOAD_ERR[xhr.status] || `erreur ${xhr.status}.`;
+};
 let pickFor = null;
 on('click', '[data-act=photo]', (b) => {
   if (b.getAttribute('aria-disabled') === 'true') return; // upload in flight (aria-disabled keeps keyboard focus)
@@ -463,7 +473,7 @@ function upload(cardEl, file) {
     btn.removeAttribute('aria-disabled');
   };
   if (!TYPES.includes(file.type)) return fail(UPLOAD_ERR[400]);
-  if (file.size > 8 * 1024 * 1024) return fail(UPLOAD_ERR[413]);
+  if (file.size > maxMo() * 1024 * 1024) return fail(`image trop volumineuse (${maxMo()} Mo maximum).`);
   btn.setAttribute('aria-disabled', 'true');
   trayEl.insertAdjacentHTML('beforeend', '<div class="up"><progress max="100" value="0" aria-label="Envoi de la photo"></progress><span>0 %</span></div>');
   const xhr = new XMLHttpRequest();
@@ -477,7 +487,7 @@ function upload(cardEl, file) {
   };
   xhr.onerror = () => fail('serveur injoignable.');
   xhr.onload = () => {
-    if (xhr.status !== 200) return fail(UPLOAD_ERR[xhr.status] || `erreur ${xhr.status}.`);
+    if (xhr.status !== 200) return fail(uploadReason(xhr));
     const k = kits.get(id);
     // A fresh ?v= per upload: the versioned URL is cached forever, so it must never be reused.
     Object.assign(k, { photo_file: JSON.parse(xhr.responseText).file, photo_kind: 'user', photo_uncertain: 0, photo_link: null, photo_thumb: null, v: Date.now() });
@@ -489,6 +499,22 @@ function upload(cardEl, file) {
   };
   xhr.send(file);
 }
+
+/* « Supprimer ma photo » (mode serveur) : la photo perso disparaît, la fiche reprend la photo du catalogue */
+on('click', '[data-act=unphoto]', async (b) => {
+  if (b.getAttribute('aria-disabled') === 'true') return;
+  const id = Number(b.closest('.card').dataset.kit);
+  b.setAttribute('aria-disabled', 'true');
+  try {
+    await api('DELETE', `/api/kits/${id}/photo`);
+    const fresh = (await api('GET', `/api/kits?${new URLSearchParams({ id, limit: 1 })}`)).kits[0];
+    const k = Object.assign(kits.get(id), fresh, { v: Date.now() });
+    rerenderKit(k, '[data-act=photo]', 'Ma photo est supprimée');
+  } catch (e) {
+    b.removeAttribute('aria-disabled');
+    toast(`Suppression impossible : ${e.message}`);
+  }
+});
 
 /* Linked image: thumbnail on failure, then the « Introuvable » placeholder. `error` does not bubble, hence capture. */
 function imageFailed(img) {

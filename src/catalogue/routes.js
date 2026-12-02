@@ -1,4 +1,5 @@
 import { HttpError } from '../routes/index.js';
+import { requireAdmin, requireUser } from '../auth/guard.js';
 import { importMaquettes } from './import.js';
 import { LINK_COLUMNS, LINK_UNCERTAIN_SQL } from '../photos/store.js';
 import { FRANCHISES } from './title.js';
@@ -14,7 +15,12 @@ const SORTS = {
 };
 const MAX_LIMIT = 100;
 // Nouveau (#27): released in the last 30 days (no upper bound: a pre-order is new) and not read. A NULL date never matches.
-const NEW_SQL = "k.release_date >= date('now', 'localtime', '-30 day') AND k.read_at IS NULL";
+// Mode serveur : « lu » = une ligne kit_reads de l'utilisateur (un anonyme n'a rien lu) ; mode local : kits.read_at.
+const RECENT_SQL = "k.release_date >= date('now', 'localtime', '-30 day')";
+const isServerUser = (user) => user && !user.local;
+const unreadSql = (user) => (isServerUser(user) ? `NOT EXISTS (SELECT 1 FROM kit_reads r WHERE r.user_id = ${Number(user.id)} AND r.kit_id = k.id)` : user ? 'k.read_at IS NULL' : '1');
+const newSql = (user) => `${RECENT_SQL} AND ${unreadSql(user)}`;
+const readAtSql = (user) => (isServerUser(user) ? `(SELECT r.read_at FROM kit_reads r WHERE r.user_id = ${Number(user.id)} AND r.kit_id = k.id)` : user ? 'k.read_at' : 'NULL');
 const kitIdOf = (raw) => {
   if (!/^[1-9]\d{0,14}$/.test(raw)) throw new HttpError(404, 'Introuvable');
   return Number(raw);
@@ -52,12 +58,13 @@ export default function routes(router, { db, importer = importMaquettes, jobs = 
       running = false;
     }
   };
-  router.add('POST', '/api/import', () => jobs.import());
+  router.add('POST', '/api/import', (req) => (requireAdmin(req), jobs.import()));
 
   router.add('GET', '/api/import/status', () => ({ running, last }));
 
   // ?franchise=X scopes the series list to that franchise.
   router.add('GET', '/api/kits/facets', (req, res, { query } = {}) => {
+    const NEW_SQL = newSql(req.user);
     const fr = query?.get('franchise');
     return {
       grades: facet(db, 'grade'),
@@ -70,17 +77,32 @@ export default function routes(router, { db, importer = importMaquettes, jobs = 
   });
 
   // Marks as read (read_at is kept once set); « tout » = every kit currently new.
-  router.add('POST', '/api/kits/read', () => ({
-    marked: Number(db.prepare(`UPDATE kits AS k SET read_at = ? WHERE k.hidden = 0 AND k.removed = 0 AND ${NEW_SQL}`).run(new Date().toISOString()).changes),
-  }));
+  router.add('POST', '/api/kits/read', (req) => {
+    const user = requireUser(req);
+    const now = new Date().toISOString();
+    const NEW_SQL = newSql(user);
+    const where = `k.hidden = 0 AND k.removed = 0 AND ${NEW_SQL}`;
+    const r = user.local
+      ? db.prepare(`UPDATE kits AS k SET read_at = ? WHERE ${where}`).run(now)
+      : db.prepare(`INSERT INTO kit_reads (user_id, kit_id, read_at) SELECT ?, k.id, ? FROM kits k WHERE ${where}`).run(user.id, now);
+    return { marked: Number(r.changes) };
+  });
   router.add('POST', '/api/kits/:id/read', (req, res, { params }) => {
+    const user = requireUser(req);
     const id = kitIdOf(params.id);
-    const r = db.prepare('UPDATE kits SET read_at = COALESCE(read_at, ?) WHERE id = ? RETURNING read_at').get(new Date().toISOString(), id);
-    if (!r) throw new HttpError(404, 'Kit introuvable');
-    return { id, read_at: r.read_at };
+    const now = new Date().toISOString();
+    if (user.local) {
+      const r = db.prepare('UPDATE kits SET read_at = COALESCE(read_at, ?) WHERE id = ? RETURNING read_at').get(now, id);
+      if (!r) throw new HttpError(404, 'Kit introuvable');
+      return { id, read_at: r.read_at };
+    }
+    if (!db.prepare('SELECT 1 FROM kits WHERE id = ?').get(id)) throw new HttpError(404, 'Kit introuvable');
+    db.prepare('INSERT OR IGNORE INTO kit_reads (user_id, kit_id, read_at) VALUES (?, ?, ?)').run(user.id, id, now);
+    return { id, read_at: db.prepare('SELECT read_at FROM kit_reads WHERE user_id = ? AND kit_id = ?').get(user.id, id).read_at };
   });
 
   router.add('GET', '/api/kits', (req, res, { query }) => {
+    const NEW_SQL = newSql(req.user);
     const sort = query.get('sort') || 'recent';
     if (!Object.hasOwn(SORTS, sort)) throw new HttpError(400, 'Paramètre « sort » invalide');
     const limit = intParam(query, 'limit', 50, 1, MAX_LIMIT);
@@ -114,18 +136,29 @@ export default function routes(router, { db, importer = importMaquettes, jobs = 
     // A NULL price never satisfies a comparison, so unpriced kits drop out once a bound is set.
     if (pmin !== null) (where.push('k.price_cents >= ?'), args.push(pmin));
     if (pmax !== null) (where.push('k.price_cents <= ?'), args.push(pmax));
-    if (query.get('uncertain') === '1') where.push(`${LINK_UNCERTAIN_SQL} = 1`);
+    if (query.get('uncertain') === '1') {
+      where.push(`${LINK_UNCERTAIN_SQL} = 1`);
+      if (isServerUser(req.user)) {
+        where.push('NOT EXISTS (SELECT 1 FROM user_photos up2 WHERE up2.user_id = ? AND up2.kit_id = k.id)');
+        args.push(req.user.id);
+      }
+    }
+    // Mode serveur : les anciennes photos manuelles de la base locale (kind='user') ne sont pas servies.
+    const photoOn = req.user?.local ? '' : " AND p.kind = 'auto'";
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const total = db.prepare(`SELECT COUNT(*) AS n FROM kits k LEFT JOIN photos p ON p.kit_id = k.id LEFT JOIN image_links l ON l.kit_id = k.id ${clause}`).get(...args).n;
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM kits k LEFT JOIN photos p ON p.kit_id = k.id${photoOn} LEFT JOIN image_links l ON l.kit_id = k.id ${clause}`).get(...args).n;
     const kits = db
       .prepare(
         `SELECT k.id, k.source_id, k.raw_title, k.title, k.grade, k.scale, k.series, k.franchise, k.shelf, k.release_date,
-                k.source_url, k.read_at, k.removed, CASE WHEN k.removed = 0 AND ${NEW_SQL} THEN 1 ELSE 0 END AS is_new, k.price_cents, k.price_source, k.price_state, k.price_checked_at, p.file AS photo_file, p.kind AS photo_kind,
+                k.source_url, ${readAtSql(req.user)} AS read_at, k.removed, CASE WHEN k.removed = 0 AND ${NEW_SQL} THEN 1 ELSE 0 END AS is_new, k.price_cents, k.price_source, k.price_state, k.price_checked_at, p.file AS photo_file, p.kind AS photo_kind, up.file AS user_file,
                 ${LINK_COLUMNS}
-         FROM kits k LEFT JOIN photos p ON p.kit_id = k.id LEFT JOIN image_links l ON l.kit_id = k.id ${clause}
+         FROM kits k LEFT JOIN photos p ON p.kit_id = k.id${photoOn} LEFT JOIN image_links l ON l.kit_id = k.id
+         LEFT JOIN user_photos up ON up.kit_id = k.id AND up.user_id = ? ${clause}
          ORDER BY ${SORTS[sort]} LIMIT ? OFFSET ?`,
       )
-      .all(...args, limit, offset);
+      .all(req.user?.local ? null : (req.user?.id ?? null), ...args, limit, offset)
+      // Mode serveur : la photo perso de l'appelant prend la place de celle du serveur, pour lui seul.
+      .map(({ user_file, ...k }) => (user_file ? { ...k, photo_file: user_file, photo_kind: 'user', photo_uncertain: 0, photo_link: null, photo_thumb: null } : k));
     return { total, kits };
   });
 }

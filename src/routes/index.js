@@ -1,3 +1,5 @@
+import { LOCAL_USER, destroySession, readSession } from '../auth/session.js';
+
 const MAX_BODY = 1024 * 1024;
 
 export class HttpError extends Error {
@@ -46,17 +48,31 @@ export const isLoopbackHost = (host) => ['localhost', '127.0.0.1', '::1', '[::1]
 export const hostWarning = (host) =>
   isLoopbackHost(host) ? null : `Attention : le site n'a pas de mot de passe ; HOST=${host} l'ouvre à tout votre réseau.`;
 
-function checkOrigin(req, allowedHosts) {
+// publicHost/publicOrigin (mode serveur, derrière un proxy) : l'hôte(+port) et l'origine publics de PUBLIC_URL remplacent LOCAL_HOSTS et le port d'écoute n'est plus comparé.
+function checkOrigin(req, allowedHosts, publicHost, publicOrigin) {
   const host = String(req.headers.host ?? '').toLowerCase();
-  const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(host);
-  if (!m || !allowedHosts.includes(m[1]) || Number(m[2]) !== req.socket.localPort) throw new HttpError(403, 'Hôte non autorisé');
+  if (publicHost) {
+    if (host !== publicHost) throw new HttpError(403, 'Hôte non autorisé');
+  } else {
+    const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(host);
+    if (!m || !allowedHosts.includes(m[1]) || Number(m[2]) !== req.socket.localPort) throw new HttpError(403, 'Hôte non autorisé');
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') return;
   const origin = req.headers.origin;
-  if (origin === undefined || req.method === 'GET' || req.method === 'HEAD') return;
-  let originHost;
+  if (origin === undefined) {
+    const sfs = req.headers['sec-fetch-site'];
+    if (sfs && sfs !== 'same-origin') throw new HttpError(403, 'Origine non autorisée');
+    return;
+  }
+  let parsed;
   try {
-    originHost = new URL(origin).host.toLowerCase();
+    parsed = new URL(origin);
   } catch {}
-  if (originHost !== host) throw new HttpError(403, 'Origine non autorisée');
+  if (publicOrigin) {
+    if (parsed?.origin.toLowerCase() !== publicOrigin) throw new HttpError(403, 'Origine non autorisée');
+  } else if (parsed?.host.toLowerCase() !== host) {
+    throw new HttpError(403, 'Origine non autorisée');
+  }
 }
 
 // Handler: (req, res, { params, query, body }). Either write to res yourself
@@ -64,9 +80,24 @@ function checkOrigin(req, allowedHosts) {
 // Throw HttpError(status, message) for error replies.
 // body is the parsed JSON only when content-type is application/json;
 // otherwise the request stream is left unread (uploads).
-export function createRouter({ allowedHosts = LOCAL_HOSTS } = {}) {
+// auth = { config, db } (config de loadAuthConfig). Sans auth ou hors mode serveur : mode local, req.user = utilisateur implicite.
+// Mode serveur : req.user = { id, displayName, admin } d'une session valide, sinon null.
+export function createRouter({ allowedHosts = LOCAL_HOSTS, auth } = {}) {
   const routes = [];
-  return {
+  const serverMode = Boolean(auth?.config.serverMode);
+  const publicHost = serverMode ? new URL(auth.config.publicUrl).host.toLowerCase() : null;
+  const publicOrigin = serverMode ? auth.config.publicUrl.toLowerCase() : null;
+  const resolveUser = (req) => {
+    if (!serverMode) return LOCAL_USER;
+    const s = readSession(auth.db, req);
+    return s && { id: s.id, displayName: s.displayName, admin: auth.config.admins.has(`${s.provider}:${s.providerId}`) };
+  };
+  // Mode serveur : toute réponse JSON peut dépendre du cookie, donc jamais partagée ni mise en cache.
+  const json = (res, status, data) => {
+    if (serverMode) (res.setHeader('cache-control', 'private, no-store'), res.setHeader('vary', 'cookie'));
+    sendJson(res, status, data);
+  };
+  const self = {
     add(method, pattern, handler) {
       const keys = [];
       const re = new RegExp(
@@ -76,7 +107,8 @@ export function createRouter({ allowedHosts = LOCAL_HOSTS } = {}) {
     },
     async handle(req, res) {
       try {
-        checkOrigin(req, allowedHosts);
+        checkOrigin(req, allowedHosts, publicHost, publicOrigin);
+        req.user = resolveUser(req);
         const url = new URL(req.url, 'http://localhost');
         let pathMatched = false;
         for (const r of routes) {
@@ -97,17 +129,21 @@ export function createRouter({ allowedHosts = LOCAL_HOSTS } = {}) {
             if (out === undefined) {
               res.writeHead(204);
               res.end();
-            } else sendJson(res, 200, out);
+            } else json(res, 200, out);
           }
           return;
         }
         throw new HttpError(pathMatched ? 405 : 404, pathMatched ? 'Méthode non autorisée' : 'Introuvable');
       } catch (err) {
         if (res.headersSent) return res.end();
-        if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
+        if (err instanceof HttpError) return json(res, err.status, { error: err.message });
         console.error(err);
-        sendJson(res, 500, { error: 'Erreur interne' });
+        json(res, 500, { error: 'Erreur interne' });
       }
     },
   };
+  self.add('POST', '/auth/logout', (req, res) => {
+    if (serverMode) destroySession(auth.db, req, res);
+  });
+  return self;
 }

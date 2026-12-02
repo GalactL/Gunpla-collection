@@ -358,6 +358,12 @@ main{padding:24px var(--gut) 48px}
   .spec{display:none}
 }
 
+/* Comptes (mode serveur) : barre de connexion sous les onglets ; droits posés par account.js sur <html> (rien en mode local) */
+.acct{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px;font-size:0.8125rem;color:var(--ink-2)}
+html:not([data-mode=server]) .srv,
+html[data-who=anon] :is([data-act=wish],[data-act=add],[data-act=read],[data-act=readall],[data-act=photo],[data-act=unphoto],.mark),
+html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=verify]){display:none}
+
 /* Responsive */
 @media (max-width:1179px){
   .tb{position:static}

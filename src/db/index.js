@@ -64,6 +64,33 @@ CREATE TABLE IF NOT EXISTS copies (
   purchased_at TEXT,
   created_at TEXT NOT NULL
 );
+-- Comptes (#54), utilisés en mode serveur seulement. Identité = (fournisseur, identifiant interne), jamais e-mail ni pseudo.
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  provider TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(provider, provider_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kit_reads (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kit_id INTEGER NOT NULL REFERENCES kits(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, kit_id)
+);
+CREATE TABLE IF NOT EXISTS user_photos (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kit_id INTEGER NOT NULL REFERENCES kits(id) ON DELETE CASCADE,
+  file TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, kit_id)
+);
 `;
 
 // Kits imported before franchises existed: add the column, then derive franchise (and the Gundam-only
@@ -75,6 +102,10 @@ function migrate(db) {
   // 'a verifier' mark on auto photos; existing photos stay 0 (never marked retroactively).
   if (!db.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name = 'uncertain'").get()) {
     db.exec('ALTER TABLE photos ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0');
+  }
+  // Propriétaire d'une copie (#54). NULL = ligne d'avant les comptes : jamais supprimée ni réattribuée.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name = 'user_id'").get()) {
+    db.exec('ALTER TABLE copies ADD COLUMN user_id INTEGER');
   }
   const todo = db.prepare('SELECT id, raw_title FROM kits WHERE franchise IS NULL').all();
   const set = db.prepare('UPDATE kits SET franchise = ?, series = ? WHERE id = ?');

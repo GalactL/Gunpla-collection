@@ -1,4 +1,5 @@
 import { HttpError, sendJson } from '../routes/index.js';
+import { requireAdmin } from '../auth/guard.js';
 import { politeGate } from '../photos/provider.js';
 import { DEFAULT_DELAY_MS, fetchOffers, isChallenge, parseOffers } from './prices.js';
 
@@ -109,6 +110,7 @@ export default function routes(router, { db, fetch = globalThis.fetch, delayMs =
       });
   };
   router.add('POST', '/api/prices/refresh', (req, res) => {
+    requireAdmin(req);
     jobs.prices();
     sendJson(res, 202, { running: true });
   });

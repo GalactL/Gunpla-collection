@@ -3,6 +3,9 @@ import { basename, join } from 'node:path';
 import { HttpError } from '../routes/index.js';
 
 export const MAX_BYTES = 8 * 1024 * 1024;
+// Mode serveur : photo perso d'un utilisateur, plus petite et plafonnée en nombre.
+export const USER_MAX_BYTES = 2 * 1024 * 1024;
+export const USER_MAX_PHOTOS = 50;
 export const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 // Image type from magic bytes only (never trust Content-Type or file names).
@@ -87,4 +90,43 @@ export function savePhoto({ db, dataDir, kitId, bytes, kind, sourceUrl = null, u
     if (existsSync(oldPath)) unlinkSync(oldPath);
   }
   return { file, kind };
+}
+
+export const getUserPhoto = (db, userId, kitId) => db.prepare('SELECT * FROM user_photos WHERE user_id = ? AND kit_id = ?').get(userId, kitId);
+
+const rmFile = (dir, file) => {
+  const path = join(dir, basename(file));
+  if (existsSync(path)) unlinkSync(path);
+};
+
+// Mode serveur : photo perso de userId pour kitId, dans user_photos (jamais dans photos), fichier u<userId>-<kitId>.<ext>.
+// Un remplacement n'augmente pas le compte. Synchrone de bout en bout comme savePhoto.
+export function saveUserPhoto({ db, dataDir, userId, kitId, bytes }) {
+  if (bytes.length > USER_MAX_BYTES) throw new HttpError(413, 'Image trop volumineuse (2 Mo max)');
+  const ext = detectExt(bytes);
+  if (!ext) throw new HttpError(400, "Format d'image non reconnu (JPEG, PNG ou WebP attendu)");
+  if (!db.prepare('SELECT 1 FROM kits WHERE id = ?').get(kitId)) throw new HttpError(404, 'Kit introuvable');
+  const old = getUserPhoto(db, userId, kitId);
+  if (!old && db.prepare('SELECT COUNT(*) AS n FROM user_photos WHERE user_id = ?').get(userId).n >= USER_MAX_PHOTOS)
+    throw new HttpError(400, `Limite de ${USER_MAX_PHOTOS} photos personnelles atteinte`);
+  const dir = photosDir(dataDir);
+  mkdirSync(dir, { recursive: true });
+  const file = `u${userId}-${kitId}.${ext}`;
+  const tmp = join(dir, `${file}.${process.pid}.${Date.now()}.tmp`);
+  writeFileSync(tmp, bytes);
+  renameSync(tmp, join(dir, file));
+  db.prepare(
+    `INSERT INTO user_photos (user_id, kit_id, file, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, kit_id) DO UPDATE SET file = excluded.file, updated_at = excluded.updated_at`,
+  ).run(userId, kitId, file, new Date().toISOString());
+  if (old && old.file !== file) rmFile(dir, old.file);
+  return { file, kind: 'user' };
+}
+
+// Ne touche qu'à la photo perso de cet utilisateur.
+export function deleteUserPhoto({ db, dataDir, userId, kitId }) {
+  const old = getUserPhoto(db, userId, kitId);
+  if (!old) return;
+  db.prepare('DELETE FROM user_photos WHERE user_id = ? AND kit_id = ?').run(userId, kitId);
+  rmFile(photosDir(dataDir), old.file);
 }

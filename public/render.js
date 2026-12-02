@@ -317,7 +317,7 @@ function photoPanel(k, t) {
   if (!shown(k))
     return `<div class="kph none" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h"><b>Aucune photo</b></p><p class="kpn">Ajoutez la vôtre pour reconnaître ce kit d’un coup d’œil.</p><div class="kph-acts">${`<button type="button" class="btn sm" data-act="photo" aria-describedby="${t}">Ajouter ma photo</button>`}</div></div>`;
   if (k.photo_kind === 'user')
-    return `<div class="kph mine" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h">${okDot(k)}<b>Ma photo</b></p><div class="kph-acts">${replace('btn sm')}</div></div>`;
+    return `<div class="kph mine" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h">${okDot(k)}<b>Ma photo</b></p><div class="kph-acts">${replace('btn sm')}<button type="button" class="btn sm srv" data-act="unphoto" aria-describedby="${t}">Supprimer ma photo</button></div></div>`;
   const from = linkOf(k) ? 'Image liée depuis le web' : 'Illustration trouvée automatiquement';
   if (k.photo_uncertain)
     return `<div class="kph warn" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h"><span class="ic" aria-hidden="true">!</span><b>Photo non vérifiée</b><span class="tag">À vérifier</span></p><p class="kpn">${from} : elle peut ne pas correspondre à ce kit. Comparez-la, puis confirmez-la ou remplacez-la par la vôtre.</p><div class="kph-acts"><button type="button" class="btn sm blue" data-act="verify">Photo vérifiée<span class="vh"> : ${esc(k.title)}</span></button>${replace('btn sm')}</div></div>`;

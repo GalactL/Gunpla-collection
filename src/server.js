@@ -9,15 +9,20 @@ import photos from './photos/routes.js';
 import prices from './catalogue/prices-routes.js';
 import web from './web/routes.js';
 import { startAutoUpdate } from './update.js';
+import { loadAuthConfig } from './auth/config.js';
+import authRoutes from './auth/routes.js';
+import me from './auth/me.js';
 
 // Returns { server, db, dataDir, close() }; caller does server.listen(port).
-export function createServer({ dataDir, allowedHosts }) {
+export function createServer({ dataDir, allowedHosts, authConfig = loadAuthConfig({}) }) {
   const db = openDb(dataDir);
-  const router = createRouter({ allowedHosts });
+  const router = createRouter({ allowedHosts, auth: { config: authConfig, db } });
   const jobs = {}; // start functions of the three background jobs, filled by their routes (each keeps its own `running` guard)
   const auto = { running: false };
-  const ctx = { db, dataDir, jobs, auto };
+  const ctx = { db, dataDir, jobs, auto, authConfig };
   for (const register of [collection, catalogue, photos, prices, web]) register(router, ctx);
+  me(router, ctx);
+  if (authConfig.serverMode) authRoutes(router, ctx);
   router.add('GET', '/api/update/status', () => auto);
   const server = createHttpServer((req, res) => router.handle(req, res));
   return {
@@ -40,9 +45,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dataDir = resolve(process.env.DATA_DIR || './data');
   const port = Number(process.env.PORT) || 3000;
   const host = process.env.HOST || '127.0.0.1'; // unauthenticated API: local only by default
-  const warning = hostWarning(host);
-  if (warning) console.error(warning);
-  const app = createServer({ dataDir, allowedHosts: [...LOCAL_HOSTS, host.toLowerCase()] });
+  let authConfig;
+  try {
+    authConfig = loadAuthConfig(process.env);
+  } catch (err) {
+    console.error(err.message); // message de configuration, sans secret
+    process.exit(1);
+  }
+  const app = createServer({ dataDir, allowedHosts: [...LOCAL_HOSTS, host.toLowerCase()], authConfig });
+  if (authConfig.serverMode) console.log(`Mode serveur : comptes actifs (${Object.keys(authConfig.providers).join(', ')}), adresse publique ${authConfig.publicUrl}`);
+  else {
+    const warning = hostWarning(host);
+    if (warning) console.error(warning);
+  }
   app.server.listen(port, host, () => console.log(`Gunpla : http://${host === '127.0.0.1' ? 'localhost' : host}:${port} (données : ${dataDir})`));
   if (process.env.NODE_ENV !== 'test') app.startAutoUpdate();
 }

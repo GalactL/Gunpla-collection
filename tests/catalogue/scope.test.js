@@ -62,7 +62,8 @@ const snapshot = (db) => ({
   kits: db.prepare('SELECT id, source_id, raw_title, title, grade, scale, series, franchise, shelf, hidden FROM kits ORDER BY id').all().map((r) => ({ ...r })),
   photos: db.prepare('SELECT * FROM photos').all().map((r) => ({ ...r })),
   links: db.prepare('SELECT * FROM image_links').all().map((r) => ({ ...r })),
-  copies: db.prepare('SELECT * FROM copies').all().map((r) => ({ ...r })),
+  // user_id (#54) ajouté par la migration : NULL pour une ligne d'avant les comptes, hors comparaison avec l'ancienne base
+  copies: db.prepare('SELECT * FROM copies').all().map(({ user_id, ...r }) => (assert.equal(user_id, null), { ...r })),
 });
 
 test('migration d’une base ancienne, deux fois : rien supprimé, masquage et relabel, idempotent', () => {

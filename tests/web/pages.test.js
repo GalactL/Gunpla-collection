@@ -65,6 +65,7 @@ test('fichiers statiques : types corrects, traversée de chemin refusée', async
   assert.match((await get('/assets/app.css')).type, /^text\/css/);
   assert.match((await get('/assets/app.js')).type, /^text\/javascript/);
   assert.match((await get('/assets/render.js')).type, /^text\/javascript/);
+  assert.match((await get('/assets/account.js')).type, /^text\/javascript/);
   assert.match((await get('/assets/favicon.svg')).type, /^image\/svg\+xml/);
   for (const p of ['/assets/..%2Fpackage.json', '/assets/..%2F..%2Fsrc%2Fserver.js', '/assets/%2e%2e%2fpackage.json', '/assets/nope.css', '/assets/..%5Cpackage.json', '/assets/APP.CSS']) {
     assert.equal((await get(p)).status, 404, p);

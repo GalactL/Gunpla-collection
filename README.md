@@ -1,6 +1,6 @@
 # Ma collection Gunpla
 
-Site perso, local, sans compte : catalogue de maquettes et suivi de ma collection (souhaité, possédé, monté).
+Catalogue de maquettes et suivi de ma collection (souhaité, possédé, monté). Par défaut c'est un site perso, local, sans compte (tout ce qui suit, jusqu'à « Déployer sur un VPS »). Il peut aussi être mis en ligne sur un serveur avec des comptes Google et Discord : voir « Déployer sur un VPS (comptes Google et Discord) ».
 
 ## Démarrer
 
@@ -75,6 +75,75 @@ En cas d'échec (tag différent de la version, ou Release créée sans son zip) 
 Le zip contient un dossier `gunpla-collection/` avec `src/`, `public/`, `scripts/`, `demarrer.bat`, `demarrer.sh`, `package.json`, `package-lock.json`, `README.md`, `LICENSE` et `.gitattributes` (les textes de licence des polices, `public/fonts/OFL-*.txt`, sont dans `public/`). Il ne contient ni tests, ni docs, ni `data/`, ni `node_modules/`, ni `.node/` : il est valable pour Windows et Linux, Node est téléchargé au premier démarrage.
 
 Pour l'envoyer à un ami : lui donner le zip de la page Releases, qu'il décompresse (près de la racine d'un disque sous Windows) puis suit « Installer chez un ami ».
+
+## Déployer sur un VPS (comptes Google et Discord)
+
+Cette section ne concerne que la mise en ligne. Sur son propre ordinateur rien ne change : sans les variables ci-dessous, le site reste en « mode local » (un seul utilisateur, pas de connexion, tout est autorisé).
+
+Le « mode serveur » s'active tout seul dès qu'un fournisseur de connexion est configuré. Alors : le catalogue est visible sans compte (lecture seule) ; la collection, les « lu » et les photos personnelles sont propres à chaque compte ; seuls les administrateurs voient les boutons « Actualiser » (catalogue, photos, prix).
+
+### 1. Créer les accès chez Google et Discord
+
+Sur la console Google Cloud (identifiants OAuth, type « Application Web ») et sur le portail développeur Discord (onglet OAuth2), déclarer exactement ces URL de rappel, avec l'adresse publique du site (remplacer `<PUBLIC_URL>`, par exemple `https://gunpla.exemple.org`) :
+
+- Google : `<PUBLIC_URL>/auth/google/callback`
+- Discord : `<PUBLIC_URL>/auth/discord/callback`
+
+Chaque fournisseur donne un identifiant client et un secret. On peut n'en configurer qu'un seul. Le site ne demande que le nom public (Google : profil ; Discord : `identify`), jamais l'adresse e-mail.
+
+### 2. Les variables à définir
+
+| Variable | Rôle |
+| --- | --- |
+| `PUBLIC_URL` | Adresse publique du site, en `https://` (obligatoire en mode serveur). |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Accès Google (les deux ensemble). |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Accès Discord (les deux ensemble). |
+| `ADMIN_IDS` | Les administrateurs, au format `google:<id>,discord:<id>` (identifiant interne du compte chez le fournisseur : `sub` pour Google, identifiant numérique pour Discord). Vide : personne n'est administrateur. |
+| `TRUST_PROXY=1` | **Obligatoire derrière Caddy ou Nginx.** Sans elle, tous les visiteurs ont l'adresse IP du proxy et la limite de tentatives de connexion les bloque ensemble. |
+| `HOST`, `PORT`, `DATA_DIR` | Comme en local. Garder `HOST=127.0.0.1` : seul le proxy sur la même machine doit joindre le site. |
+
+Les secrets ne se mettent jamais dans git : fichier d'environnement du service (par exemple `EnvironmentFile=` avec systemd) lisible par le seul utilisateur du service. Exemple de lancement : `PUBLIC_URL=https://gunpla.exemple.org TRUST_PROXY=1 GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... ADMIN_IDS=google:123456789 npm start`. Si la configuration est incomplète (par exemple `PUBLIC_URL` absente), le site refuse de démarrer et le dit.
+
+### 3. HTTPS obligatoire, via un proxy
+
+Le cookie de session est `Secure` : il n'est envoyé qu'en HTTPS, donc le site doit être servi en HTTPS, sinon la connexion ne marche pas. Le proxy doit transmettre l'en-tête `Host` public (celui de `PUBLIC_URL`, le site refuse tout autre nom d'hôte) ainsi que `X-Forwarded-For` et `X-Forwarded-Proto`.
+
+Caddy (`Caddyfile`, le HTTPS et le certificat sont automatiques ; Caddy transmet déjà `Host` et `X-Forwarded-*`) :
+
+```
+gunpla.exemple.org {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Nginx (certificat à part, par exemple avec certbot) :
+
+```
+server {
+    listen 443 ssl;
+    server_name gunpla.exemple.org;
+    client_max_body_size 3m;
+    # ssl_certificate et ssl_certificate_key : voir certbot
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### Limites connues
+
+- Les demandes de connexion en cours sont gardées en mémoire du processus : un seul processus du site à la fois (pas de répartition de charge), et une connexion commencée pendant un redémarrage doit être recommencée.
+- Une base locale existante qui passe en mode serveur reste ouverte : le catalogue est conservé, mais ses exemplaires de collection, ses « lu » et ses photos personnelles d'avant ne sont pas repris par les comptes (ils ne sont pas supprimés non plus : revenir en mode local les retrouve).
+- Le catalogue est visible par tout le monde, sans compte.
+- Photos personnelles en mode serveur : 2 Mo par image, 50 par compte (en mode local : 8 Mo).
+
+### Catalogue public : données d'un site tiers
+
+Le catalogue vient d'un site tiers (Canal BD), importé tel quel, avec des photos d'autres boutiques ou des liens vers elles. En mode serveur il est montré à des visiteurs anonymes : cela revient à republier ces données publiquement. Vérifier que c'est acceptable (conditions du site source, droits sur les images) avant de rendre l'adresse publique ; le site n'est qu'un outil de suivi personnel et ne prétend à aucun droit sur ces contenus.
 
 ## Problèmes connus
 

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { HttpError, sendJson } from '../routes/index.js';
+import { requireAdmin, requireUser } from '../auth/guard.js';
 import { RULES_VERSION, fetchPhotos, providersToTry, summarize } from './fetch.js';
 import { gundamWikiProvider } from './gundamwiki.js';
 import { hljProvider } from './provider.js';
 import { shopifyProvider } from './shopify.js';
-import { MAX_BYTES, MIME, getLink, getPhoto, photosDir, savePhoto } from './store.js';
+import { MAX_BYTES, MIME, USER_MAX_BYTES, deleteUserPhoto, getLink, getPhoto, getUserPhoto, photosDir, savePhoto, saveUserPhoto } from './store.js';
 
 // Strict positive integer BEFORE the id is used anywhere (path traversal guard).
 function kitIdOf(raw) {
@@ -15,17 +16,20 @@ function kitIdOf(raw) {
 
 // Raw request body, capped. Keeps draining (without storing) past the cap so the
 // client gets the 413 instead of a connection reset.
-function readRaw(req) {
+function readRaw(req, max = MAX_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size <= MAX_BYTES) chunks.push(c);
-      else if (size > 4 * MAX_BYTES) req.destroy();
+      if (size <= max) chunks.push(c);
+      else if (size > 4 * max) {
+        reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`));
+        req.destroy();
+      }
     });
     req.on('end', () =>
-      size > MAX_BYTES ? reject(new HttpError(413, 'Image trop volumineuse (8 Mo max)')) : resolve(Buffer.concat(chunks)),
+      size > max ? reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`)) : resolve(Buffer.concat(chunks)),
     );
     req.on('error', reject);
   });
@@ -63,20 +67,30 @@ export default function routes(router, { db, dataDir, providers, fetch, now, job
 
   router.add('PUT', '/api/kits/:id/photo', async (req, res, { params }) => {
     const kitId = kitIdOf(params.id);
-    return savePhoto({ db, dataDir, kitId, bytes: await readRaw(req), kind: 'user' });
+    if (req.user?.local) return savePhoto({ db, dataDir, kitId, bytes: await readRaw(req), kind: 'user' });
+    const { id: userId } = requireUser(req);
+    return saveUserPhoto({ db, dataDir, userId, kitId, bytes: await readRaw(req, USER_MAX_BYTES) });
+  });
+
+  // Mode serveur : retire la photo perso de l'appelant (jamais celle du serveur ni celle d'un autre).
+  router.add('DELETE', '/api/kits/:id/photo', (req, res, { params }) => {
+    if (req.user?.local) throw new HttpError(404, 'Introuvable');
+    deleteUserPhoto({ db, dataDir, userId: requireUser(req).id, kitId: kitIdOf(params.id) });
   });
 
   // Confirms an auto photo or a link: clears the 'a verifier' mark only (kind, file and updated_at stay as they are).
   router.add('POST', '/api/kits/:id/photo/verified', (req, res, { params }) => {
+    const user = requireAdmin(req);
     const kitId = kitIdOf(params.id);
-    if (!getPhoto(db, kitId)) {
+    const raw = getPhoto(db, kitId);
+    const photo = user.local || raw?.kind === 'auto' ? raw : null;
+    if (!photo) {
       if (!getLink(db, kitId)?.url) throw new HttpError(404, 'Photo introuvable');
       db.prepare('UPDATE image_links SET uncertain = 0 WHERE kit_id = ?').run(kitId);
       return { link: true, uncertain: 0 };
     }
     db.prepare('UPDATE photos SET uncertain = 0 WHERE kit_id = ?').run(kitId);
-    const { file, kind } = getPhoto(db, kitId);
-    return { file, kind, uncertain: 0 };
+    return { file: photo.file, kind: photo.kind, uncertain: 0 };
   });
 
   router.add('GET', '/api/photos/status', () => ({ running, last, progress }));
@@ -117,16 +131,24 @@ export default function routes(router, { db, dataDir, providers, fetch, now, job
   };
   // ?force=1 asks again the sources that refused a kit in the last 7 days.
   router.add('POST', '/api/photos/refresh', (req, res, { query }) => {
+    requireAdmin(req);
     jobs.photos({ force: query.get('force') === '1' });
     sendJson(res, 202, { running: true });
   });
 
   router.add('GET', '/photos/:kitId', (req, res, { params, query }) => {
-    const row = getPhoto(db, kitIdOf(params.kitId));
+    const kitId = kitIdOf(params.kitId);
+    // Mode serveur : la photo perso de l'appelant (et d'elle seule) passe avant celle du serveur.
+    const mine = req.user?.local ? null : req.user && getUserPhoto(db, req.user.id, kitId);
+    const shared = getPhoto(db, kitId);
+    const row = mine ?? (req.user?.local || shared?.kind === 'auto' ? shared : null); // mode serveur : pas de photo manuelle d'avant
     if (!row) throw new HttpError(404, 'Photo introuvable');
-    const etag = `"${row.updated_at}"`;
+    const etag = `"${row.file}-${row.updated_at}"`;
     // Same URL after a replacement: long cache only when the caller versions it (?v=...).
-    const headers = { etag, 'cache-control': query.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache' };
+    // Mode serveur, connecté : la réponse peut dépendre de l'utilisateur, donc cache privé.
+    const scope = req.user && !req.user.local ? 'private' : 'public';
+    const headers = { etag, 'cache-control': query.has('v') ? `${scope}, max-age=31536000, immutable` : req.user && !req.user.local ? 'private, no-cache' : 'no-cache' };
+    if (!req.user?.local) headers.vary = 'Cookie';
     if (req.headers['if-none-match'] === etag) return void (res.writeHead(304, headers), res.end());
     // The file name comes from the DB row only; basename is belt and braces.
     const ext = row.file.split('.').pop();
@@ -136,7 +158,7 @@ export default function routes(router, { db, dataDir, providers, fetch, now, job
     } catch {
       throw new HttpError(404, 'Photo introuvable');
     }
-    res.writeHead(200, { ...headers, 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': body.length });
+    res.writeHead(200, { ...headers, 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': body.length, 'x-content-type-options': 'nosniff' });
     res.end(body);
   });
 }

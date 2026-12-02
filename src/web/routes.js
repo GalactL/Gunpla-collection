@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from '../routes/index.js';
 import catalogueRoutes from '../catalogue/routes.js';
-import { listCopies } from '../collection/service.js';
+import { listCopies, ownerOf, ownerWhere } from '../collection/service.js';
 import { ICON, PAGE, SORTS, catalogueMain, collectionMain, esc, kitMain, kitsLabel } from '../../public/render.js';
 
 const PUBLIC = fileURLToPath(new URL('../../public/', import.meta.url));
@@ -61,12 +61,16 @@ export default function routes(router, { db, auto = {} }) {
   const api = {};
   catalogueRoutes({ add: (method, path, fn) => (api[`${method} ${path}`] = fn) }, { db });
 
-  const header = () => {
+  // Pages rendues côté serveur : seules les copies du visiteur (anonyme : aucune), tout en mode local.
+  const header = (owner) => {
     const k = db.prepare('SELECT COUNT(*) AS n, MAX(imported_at) AS at FROM kits WHERE hidden = 0 AND removed = 0').get();
-    return { kits: k.n, at: k.at, copies: db.prepare('SELECT COUNT(*) AS n FROM copies').get().n };
+    const [w, a] = ownerWhere(owner);
+    return { kits: k.n, at: k.at, copies: db.prepare(`SELECT COUNT(*) AS n FROM copies ${w}`).get(...a).n };
   };
-  const places = () =>
-    db.prepare("SELECT DISTINCT purchased_at AS p FROM copies WHERE purchased_at <> '' ORDER BY p COLLATE NOCASE").all().map((r) => r.p);
+  const places = (owner) => {
+    const [w, a] = ownerWhere(owner);
+    return db.prepare(`SELECT DISTINCT purchased_at AS p FROM copies WHERE purchased_at <> '' ${w ? 'AND' + w.slice(5) : ''} ORDER BY p COLLATE NOCASE`).all(...a).map((r) => r.p);
+  };
 
   router.add('GET', '/', (req, res, { query }) => {
     const filters = {};
@@ -77,26 +81,30 @@ export default function routes(router, { db, auto = {} }) {
     if (Number(filters.price_min) > Number(filters.price_max)) delete filters.price_min, delete filters.price_max;
     if (filters.sort && !SORTS.some(([s]) => s === filters.sort)) delete filters.sort;
     const page = api['GET /api/kits'](req, res, { query: new URLSearchParams({ ...filters, limit: PAGE }) });
-    const owned = Object.fromEntries(db.prepare('SELECT kit_id, COUNT(*) AS n FROM copies GROUP BY kit_id').all().map((r) => [r.kit_id, r.n]));
-    const h = header();
+    const o = ownerOf(req.user);
+    const [w, a] = ownerWhere(o);
+    const owned = Object.fromEntries(db.prepare(`SELECT kit_id, COUNT(*) AS n FROM copies ${w} GROUP BY kit_id`).all(...a).map((r) => [r.kit_id, r.n]));
+    const h = header(o);
     const main = catalogueMain({ facets: api['GET /api/kits/facets'](req, res, { query: new URLSearchParams(filters) }), filters, dbTotal: h.kits, ...page, owned });
-    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(), copyTotal: h.copies } }));
+    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(o), copyTotal: h.copies } }));
   });
 
   router.add('GET', '/kit/:id', (req, res, { params }) => {
     const id = /^\d{1,9}$/.test(params.id) ? Number(params.id) : 0;
     const kit = id && api['GET /api/kits'](req, res, { query: new URLSearchParams({ id, limit: 1 }) }).kits[0];
     if (!kit) throw new HttpError(404, 'Kit introuvable');
-    const copies = listCopies(db).filter((c) => c.kit_id === id);
-    const h = header();
+    const o = ownerOf(req.user);
+    const copies = listCopies(db, o).filter((c) => c.kit_id === id);
+    const h = header(o);
     const owned = { [id]: copies.length };
-    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(), copyTotal: h.copies } }));
+    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(o), copyTotal: h.copies } }));
   });
 
   router.add('GET', '/collection', (req, res) => {
-    const copies = listCopies(db);
-    const h = header();
-    send(res, shell({ view: 'collection', updating: auto.running, title: 'Ma collection', h, main: collectionMain(copies), boot: { copies, places: places(), copyTotal: h.copies } }));
+    const o = ownerOf(req.user);
+    const copies = listCopies(db, o);
+    const h = header(o);
+    send(res, shell({ view: 'collection', updating: auto.running, title: 'Ma collection', h, main: collectionMain(copies), boot: { copies, places: places(o), copyTotal: h.copies } }));
   });
 
   // public/ and public/fonts/ only: the name is whitelisted before it touches the filesystem.
