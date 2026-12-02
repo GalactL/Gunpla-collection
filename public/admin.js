@@ -45,6 +45,15 @@ const fmtIsoDate = (iso) => {
 };
 const providerLabel = (p) => (p === 'google' ? 'Google' : p === 'discord' ? 'Discord' : p || '—');
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+function renderPager(page, total, limit, attr) {
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  if (totalPages <= 1) return '';
+  return `<div class="adm-pager">
+<button type="button" class="btn sm" ${attr}="${page - 1}"${page <= 1 ? ' disabled' : ''}>Précédent</button>
+<span>Page ${page} sur ${totalPages}</span>
+<button type="button" class="btn sm" ${attr}="${page + 1}"${page >= totalPages ? ' disabled' : ''}>Suivant</button>
+</div>`;
+}
 
 /* « Actualiser » toolbar (Catalogue, Photos, Prix) */
 const sync = $('#sync-status');
@@ -58,7 +67,6 @@ const JOBS = {
     already: 'Un import est déjà en cours : suivi de son avancement…',
     done: (r) => `Import terminé : ${kitsLabel(r?.total ?? 0)} (${r?.imported ?? 0} nouveau${(r?.imported ?? 0) > 1 ? 'x' : ''}).`,
     fail: async (e) => {
-      if (e.status === 409) return `${e.message}.`;
       const n = await api('GET', '/api/kits?limit=1').then((r) => r.total, () => 0);
       return `Import interrompu : ${e.message}.${n ? ` Les ${kitsLabel(n)} déjà importés restent disponibles.` : ''}`;
     },
@@ -322,14 +330,21 @@ async function loadKits() {
   const body = $('#adm-kbody');
   body.setAttribute('aria-busy', 'true');
   try {
-    const p = new URLSearchParams({
-      page: String(kitsState.page),
-      limit: String(kitsState.limit),
-      hidden: kitsState.hidden,
-      removed: kitsState.removed,
-    });
-    if (kitsState.q) p.set('q', kitsState.q);
-    const r = await api('GET', `/api/admin/kits?${p}`);
+    const fetchPage = () => {
+      const p = new URLSearchParams({
+        page: String(kitsState.page),
+        limit: String(kitsState.limit),
+        hidden: kitsState.hidden,
+        removed: kitsState.removed,
+      });
+      if (kitsState.q) p.set('q', kitsState.q);
+      return api('GET', `/api/admin/kits?${p}`);
+    };
+    let r = await fetchPage();
+    if (r.kits.length === 0 && kitsState.page > 1 && r.total > 0) {
+      kitsState.page = Math.max(1, Math.ceil(r.total / kitsState.limit));
+      r = await fetchPage();
+    }
     kitsState.total = r.total;
     kitsState.kits = r.kits;
     renderKitsTable();
@@ -369,11 +384,15 @@ function renderKitsTable() {
       const delPhotoBtn = k.photo_file
         ? '<button type="button" class="btn sm warn" data-kact="del-photo">Suppr. photo</button>'
         : '';
+      const titleEl =
+        k.hidden && !k.removed
+          ? `<span class="adm-kit-title">${esc(k.title)}</span>`
+          : `<a class="adm-kit-title" href="/kit/${k.id}">${esc(k.title)}</a>`;
 
       return `<tr data-kit-id="${k.id}">
 <td>${tray(k, k.id, true)}</td>
 <td class="adm-id">#${k.id}</td>
-<td><a class="adm-kit-title" href="/kit/${k.id}">${esc(k.title)}</a><span class="adm-kit-sub">${esc(k.source_id)}</span></td>
+<td>${titleEl}<span class="adm-kit-sub">${esc(k.source_id)}</span></td>
 <td>${plate(k) || '<span class="mut">—</span>'}</td>
 <td>${esc(k.franchise || '—')}${k.series ? `<span class="adm-kit-sub">${esc(k.series)}</span>` : ''}</td>
 <td class="num">${priceText}</td>
@@ -390,15 +409,7 @@ ${verifyBtn}${delPhotoBtn}
     })
     .join('');
 
-  const totalPages = Math.max(1, Math.ceil(kitsState.total / kitsState.limit));
-  const pager =
-    totalPages > 1
-      ? `<div class="adm-pager">
-<button type="button" class="btn sm" data-kpage="${kitsState.page - 1}"${kitsState.page <= 1 ? ' disabled' : ''}>Précédent</button>
-<span>Page ${kitsState.page} sur ${totalPages}</span>
-<button type="button" class="btn sm" data-kpage="${kitsState.page + 1}"${kitsState.page >= totalPages ? ' disabled' : ''}>Suivant</button>
-</div>`
-      : '';
+  const pager = renderPager(kitsState.page, kitsState.total, kitsState.limit, 'data-kpage');
 
   body.innerHTML = `<div class="adm-wrap"><table class="adm-table">
 <thead><tr><th>Photo</th><th>ID</th><th>Titre</th><th>Grade / Échelle</th><th>Franchise / Série</th><th class="num">Prix</th><th>Statut</th><th class="num">Exemplaires</th><th>Actions</th></tr></thead>
@@ -646,11 +657,18 @@ async function loadCollections() {
   body.setAttribute('aria-busy', 'true');
   try {
     if (isCopies) {
-      const p = new URLSearchParams({ page: String(colState.page), limit: String(colState.limit) });
-      if (colState.userId) p.set('userId', colState.userId);
-      if (colState.status) p.set('status', colState.status);
-      if (colState.q) p.set('q', colState.q);
-      const r = await api('GET', `/api/admin/copies?${p}`);
+      const fetchPage = () => {
+        const p = new URLSearchParams({ page: String(colState.page), limit: String(colState.limit) });
+        if (colState.userId) p.set('userId', colState.userId);
+        if (colState.status) p.set('status', colState.status);
+        if (colState.q) p.set('q', colState.q);
+        return api('GET', `/api/admin/copies?${p}`);
+      };
+      let r = await fetchPage();
+      if (r.copies.length === 0 && colState.page > 1 && r.total > 0) {
+        colState.page = Math.max(1, Math.ceil(r.total / colState.limit));
+        r = await fetchPage();
+      }
       colState.total = r.total;
       colState.copies = r.copies;
       renderAdminCopies();
@@ -694,15 +712,7 @@ function renderAdminCopies() {
     })
     .join('');
 
-  const totalPages = Math.max(1, Math.ceil(colState.total / colState.limit));
-  const pager =
-    totalPages > 1
-      ? `<div class="adm-pager">
-<button type="button" class="btn sm" data-cpage="${colState.page - 1}"${colState.page <= 1 ? ' disabled' : ''}>Précédent</button>
-<span>Page ${colState.page} sur ${totalPages}</span>
-<button type="button" class="btn sm" data-cpage="${colState.page + 1}"${colState.page >= totalPages ? ' disabled' : ''}>Suivant</button>
-</div>`
-      : '';
+  const pager = renderPager(colState.page, colState.total, colState.limit, 'data-cpage');
 
   body.innerHTML = `<div class="adm-wrap"><table class="adm-table">
 <thead><tr><th>Utilisateur</th><th>Kit</th><th>Statut</th><th class="num">Prix</th><th>Date</th><th>Notes</th><th>Actions</th></tr></thead>
@@ -711,7 +721,8 @@ function renderAdminCopies() {
 }
 
 function renderAdminPhotos() {
-  $('#adm-ccount').textContent = plural(colState.photos.length, 'photo personnelle');
+  const n = colState.photos.length;
+  $('#adm-ccount').textContent = `${n} photo${n > 1 ? 's' : ''} personnelle${n > 1 ? 's' : ''}`;
   const body = $('#adm-cbody');
   if (!colState.photos.length) {
     body.innerHTML = '<p class="adm-empty">Aucune photo personnelle enregistrée.</p>';

@@ -98,13 +98,13 @@ const JOBS = {
     fail: async (e) => `Relevé des prix interrompu : ${e.message}`,
   },
 };
-async function job(id) {
+async function job(id, trigger) {
   if (running.has(id)) return; // duplicate clicks are ignored
-  const btn = $(`#${id}`);
+  const btn = $(`#${id}`) || trigger;
   const j = JOBS[id];
   running.add(id);
-  btn.setAttribute('aria-busy', 'true');
-  btn.setAttribute('aria-disabled', 'true');
+  btn?.setAttribute('aria-busy', 'true');
+  btn?.setAttribute('aria-disabled', 'true');
   $('#stripe').hidden = false;
   sync.textContent = j.running;
   try {
@@ -131,18 +131,18 @@ async function job(id) {
   } catch (e) {
     sync.textContent = `${await j.fail(e)} `;
     const retry = Object.assign(document.createElement('button'), { type: 'button', className: 'lk', textContent: 'Réessayer' });
-    retry.onclick = () => job(id);
+    retry.onclick = () => job(id, trigger);
     sync.append(retry);
   } finally {
     running.delete(id);
-    btn.removeAttribute('aria-busy');
-    btn.removeAttribute('aria-disabled');
+    btn?.removeAttribute('aria-busy');
+    btn?.removeAttribute('aria-disabled');
     $('#stripe').hidden = !running.size;
   }
   await reloadData().catch(() => {});
 }
-on('click', '#act-import, #act-photos, #act-prices', (b) => job(b.id));
-on('click', '[data-act=import]', () => job('act-import'));
+on('click', '#act-import, #act-photos, #act-prices', (b) => job(b.id, b));
+on('click', '[data-act=import]', (b) => job('act-import', b));
 
 /* Automatic update started by the server on opening (7 days): follow it, the site stays usable meanwhile. */
 if (!$('#stripe').hidden)

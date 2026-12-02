@@ -322,8 +322,8 @@ main{padding:24px var(--gut) 48px}
 .opt .glabel{margin:0;font-size:0.9375rem}
 .opt:has(:checked){outline:2px solid var(--blue);outline-offset:-3px}
 .fields{display:grid;gap:16px}
-.fields label{display:grid;gap:4px;font-size:0.8125rem;font-weight:600}
-.fields input,.fields select,.fields textarea{min-height:44px;padding:8px 12px;border:1.5px solid var(--ink);border-radius:0;background:var(--card);font-size:0.9375rem;font-weight:400}
+.fields label:not(.chk){display:grid;gap:4px;font-size:0.8125rem;font-weight:600}
+.fields input:not([type=checkbox]),.fields select,.fields textarea{min-height:44px;padding:8px 12px;border:1.5px solid var(--ink);border-radius:0;background:var(--card);font-size:0.9375rem;font-weight:400}
 .fields textarea{resize:vertical}
 .fields [aria-invalid=true]{border-color:var(--red)}
 .err{color:var(--red);font-size:0.8125rem;font-weight:600}
