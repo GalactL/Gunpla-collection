@@ -323,7 +323,7 @@ main{padding:24px var(--gut) 48px}
 .opt:has(:checked){outline:2px solid var(--blue);outline-offset:-3px}
 .fields{display:grid;gap:16px}
 .fields label{display:grid;gap:4px;font-size:0.8125rem;font-weight:600}
-.fields input,.fields textarea{min-height:44px;padding:8px 12px;border:1.5px solid var(--ink);border-radius:0;background:var(--card);font-size:0.9375rem;font-weight:400}
+.fields input,.fields select,.fields textarea{min-height:44px;padding:8px 12px;border:1.5px solid var(--ink);border-radius:0;background:var(--card);font-size:0.9375rem;font-weight:400}
 .fields textarea{resize:vertical}
 .fields [aria-invalid=true]{border-color:var(--red)}
 .err{color:var(--red);font-size:0.8125rem;font-weight:600}
@@ -360,9 +360,47 @@ main{padding:24px var(--gut) 48px}
 
 /* Comptes (mode serveur) : barre de connexion sous les onglets ; droits posés par account.js sur <html> (rien en mode local) */
 .acct{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px;font-size:0.8125rem;color:var(--ink-2)}
+a[data-nav="admin"]{display:none}
+html[data-mode="server"][data-who="admin"] a[data-nav="admin"]{display:flex}
 html:not([data-mode=server]) .srv,
 html[data-who=anon] :is([data-act=wish],[data-act=add],[data-act=read],[data-act=readall],[data-act=photo],[data-act=unphoto],.mark),
 html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=verify]){display:none}
+
+/* Administration */
+.adm-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin-bottom:20px}
+.adm-head h1{font:700 1.75rem/1.15 var(--display);letter-spacing:.02em}
+.adm-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:20px;border-bottom:2px solid var(--ink)}
+.adm-tabs [role=tab]{min-height:44px;padding:0 18px;border:0;background:transparent;color:var(--ink-2);font:700 1rem var(--display);letter-spacing:.03em;cursor:pointer;transition:background-color .15s,color .15s}
+.adm-tabs [role=tab]:hover{background:var(--tray);color:var(--ink)}
+.adm-tabs [role=tab][aria-selected=true]{background:var(--ink);color:var(--paper);clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%)}
+.adm-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:16px}
+.adm-bar .fld{font-size:0.875rem}
+.adm-count{margin-left:auto;font-size:0.8125rem;color:var(--ink-2)}
+.adm-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.adm-table{width:100%;border-collapse:collapse;border-top:2px solid var(--ink)}
+.adm-table th{padding:8px 10px;border-bottom:1px solid var(--ink);color:var(--ink-2);font-size:0.8125rem;font-weight:600;letter-spacing:.06em;text-align:left;text-transform:uppercase;white-space:nowrap}
+.adm-table td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:middle;font-size:0.875rem}
+.adm-table tbody tr:hover{background:color-mix(in srgb,var(--tray) 55%,transparent)}
+.adm-table .num{text-align:right;white-space:nowrap}
+.adm-table .adm-id{color:var(--ink-2);white-space:nowrap}
+.adm-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.adm-tags{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.tag.ok-t{color:var(--blue);border-color:var(--blue);font-weight:600}
+.tag.warn-t{background:var(--yellow);border-color:var(--yellow);color:var(--on-yellow);font-weight:600}
+.adm-pager{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px;font-size:0.8125rem;color:var(--ink-2)}
+.adm-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.adm-pcard{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--rule);background:var(--card)}
+.adm-pcard .tray{aspect-ratio:4/3}
+.adm-pmeta{font-size:0.8125rem;color:var(--ink-2)}
+.adm-pmeta b{display:block;color:var(--ink);font-size:0.875rem;margin-bottom:2px}
+.adm-empty{padding:24px 0;color:var(--ink-2)}
+.adm-err{padding:12px 16px;border:1px solid var(--red);color:var(--red);font-weight:600}
+.adm-kit-title{font-weight:600;display:block}
+.adm-kit-sub{display:block;color:var(--ink-2);font-size:0.8125rem}
+.adm-subtabs{display:flex;flex-wrap:wrap;gap:0 24px;margin-bottom:16px;border-bottom:1px solid var(--rule)}
+.adm-subtabs button{min-height:40px;padding:6px 0;border:0;border-bottom:2px solid transparent;background:none;font-weight:600;cursor:pointer;color:var(--ink-2)}
+.adm-subtabs button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
+.adm-subtabs button:hover{color:var(--ink)}
 
 /* Responsive */
 @media (max-width:1179px){
@@ -417,6 +455,10 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
   .titlecard{padding:32px 20px}
   .titlecard h2{font-size:2rem}
   .panel{width:100%}
+  .adm-head .sbar{width:100%}
+  .adm-head .sbar .sb{flex:1}
+  .adm-tabs [role=tab]{flex:1;padding:0 8px;font-size:0.9375rem;text-align:center}
+  .adm-count{margin-left:0;flex-basis:100%}
 }
 @media (prefers-reduced-motion:reduce){
   /* Keep colour feedback (state still reads); drop travel, spin and sheen. A busy toolbar key shows a filled background instead of spinning. */

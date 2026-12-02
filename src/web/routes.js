@@ -12,10 +12,33 @@ const FILTERS = ['q', 'grade', 'scale', 'franchise', 'series', 'uncertain', 'new
 
 const json = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
 
-function shell({ view, title, h, main, boot, updating }) {
+const sbarHtml = () => `<div class="sbar" role="group" aria-label="Actualiser">
+<button type="button" class="sb" id="act-import" aria-label="Actualiser le catalogue">${ICON.refresh}Catalogue</button>
+<button type="button" class="sb" id="act-photos" aria-label="Actualiser les photos">${ICON.refresh}Photos</button>
+<button type="button" class="sb" id="act-prices" aria-label="Actualiser les prix">${ICON.refresh}Prix</button>
+</div>`;
+
+function adminMain() {
+  return `<div class="adm-head">
+<h1>Administration</h1>
+${sbarHtml()}
+</div>
+<div class="adm-tabs" role="tablist" aria-label="Sections d’administration">
+<button type="button" role="tab" id="tab-users" aria-selected="true" aria-controls="panel-users" data-tab="users">Utilisateurs</button>
+<button type="button" role="tab" id="tab-kits" aria-selected="false" aria-controls="panel-kits" data-tab="kits" tabindex="-1">Catalogue</button>
+<button type="button" role="tab" id="tab-collections" aria-selected="false" aria-controls="panel-collections" data-tab="collections" tabindex="-1">Collections</button>
+</div>
+<section id="panel-users" role="tabpanel" aria-labelledby="tab-users" class="adm-panel"></section>
+<section id="panel-kits" role="tabpanel" aria-labelledby="tab-kits" class="adm-panel" hidden></section>
+<section id="panel-collections" role="tabpanel" aria-labelledby="tab-collections" class="adm-panel" hidden></section>`;
+}
+
+function shell({ view, title, h, main, boot, updating, serverMode = false }) {
   const tab = (v, href, label, n, id) =>
     `<a href="${href}"${v === view || (v === 'catalogue' && view === 'kit') ? ' aria-current="page"' : ''}>${label} <small id="${id}">${n.toLocaleString('fr-FR')}</small></a>`;
+  const adminTab = serverMode ? `<a href="/admin" data-nav="admin"${view === 'admin' ? ' aria-current="page"' : ''}>Administration</a>` : '';
   const status = h.at ? `Importé le ${new Date(h.at).toLocaleDateString('fr-FR')} · ${kitsLabel(h.kits)}` : 'Catalogue jamais importé';
+  const script = view === 'admin' ? '/assets/admin.js' : '/assets/app.js';
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -26,19 +49,15 @@ function shell({ view, title, h, main, boot, updating }) {
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/app.css">
 <script>document.documentElement.classList.add('js');try{const n=+localStorage.getItem('cols');if(n>=3&&n<=10){const s=document.documentElement.style;s.setProperty('--cols',n);s.setProperty('--min','0px');s.setProperty('--mc',Math.min(n,3));s.setProperty('--tc',Math.min(n,5))}}catch{}</script>
-<script type="module" src="/assets/app.js"></script>
+<script type="module" src="${script}"></script>
 </head>
 <body data-view="${view}">
 <a class="skip" href="#main">Aller au contenu</a>
 <header class="tb">
-<nav class="tabs" aria-label="Vues">${tab('catalogue', '/', 'Catalogue Maquettes', h.kits, 'n-kits')}${tab('collection', '/collection', 'Ma collection', h.copies, 'n-copies')}</nav>
+<nav class="tabs" aria-label="Vues">${tab('catalogue', '/', 'Catalogue Maquettes', h.kits, 'n-kits')}${tab('collection', '/collection', 'Ma collection', h.copies, 'n-copies')}${adminTab}</nav>
 <div class="sync">
 <p id="sync-status" role="status">${updating ? "Mise à jour en cours… La navigation reste possible." : status}</p>
-<div class="sbar" role="group" aria-label="Actualiser">
-<button type="button" class="sb" id="act-import" aria-label="Actualiser le catalogue">${ICON.refresh}Catalogue</button>
-<button type="button" class="sb" id="act-photos" aria-label="Actualiser les photos">${ICON.refresh}Photos</button>
-<button type="button" class="sb" id="act-prices" aria-label="Actualiser les prix">${ICON.refresh}Prix</button>
-</div>
+${serverMode ? '' : sbarHtml()}
 </div>
 </header>
 <div class="stripe" id="stripe"${updating ? "" : " hidden"}></div>
@@ -56,7 +75,8 @@ function send(res, html) {
   res.end(html);
 }
 
-export default function routes(router, { db, auto = {} }) {
+export default function routes(router, { db, auto = {}, authConfig = { serverMode: false } }) {
+  const serverMode = Boolean(authConfig?.serverMode);
   // The catalogue API handlers, called in-process, so the first page is exactly what /api/kits returns.
   const api = {};
   catalogueRoutes({ add: (method, path, fn) => (api[`${method} ${path}`] = fn) }, { db });
@@ -86,7 +106,7 @@ export default function routes(router, { db, auto = {} }) {
     const owned = Object.fromEntries(db.prepare(`SELECT kit_id, COUNT(*) AS n FROM copies ${w} GROUP BY kit_id`).all(...a).map((r) => [r.kit_id, r.n]));
     const h = header(o);
     const main = catalogueMain({ facets: api['GET /api/kits/facets'](req, res, { query: new URLSearchParams(filters) }), filters, dbTotal: h.kits, ...page, owned });
-    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(o), copyTotal: h.copies } }));
+    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(o), copyTotal: h.copies }, serverMode }));
   });
 
   router.add('GET', '/kit/:id', (req, res, { params }) => {
@@ -97,15 +117,28 @@ export default function routes(router, { db, auto = {} }) {
     const copies = listCopies(db, o).filter((c) => c.kit_id === id);
     const h = header(o);
     const owned = { [id]: copies.length };
-    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(o), copyTotal: h.copies } }));
+    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(o), copyTotal: h.copies }, serverMode }));
   });
 
   router.add('GET', '/collection', (req, res) => {
     const o = ownerOf(req.user);
     const copies = listCopies(db, o);
     const h = header(o);
-    send(res, shell({ view: 'collection', updating: auto.running, title: 'Ma collection', h, main: collectionMain(copies), boot: { copies, places: places(o), copyTotal: h.copies } }));
+    send(res, shell({ view: 'collection', updating: auto.running, title: 'Ma collection', h, main: collectionMain(copies), boot: { copies, places: places(o), copyTotal: h.copies }, serverMode }));
   });
+
+  if (serverMode) {
+    router.add('GET', '/admin', (req, res) => {
+      if (!req.user) {
+        res.writeHead(302, { location: '/', 'cache-control': 'no-store' });
+        return res.end();
+      }
+      if (!req.user.admin) throw new HttpError(403, 'Réservé à l’administrateur');
+      const o = ownerOf(req.user);
+      const h = header(o);
+      send(res, shell({ view: 'admin', updating: auto.running, title: 'Administration', h, main: adminMain(), boot: { me: { id: req.user.id } }, serverMode: true }));
+    });
+  }
 
   // public/ and public/fonts/ only: the name is whitelisted before it touches the filesystem.
   const asset = (dir, re, cache) => (req, res, { params }) => {
