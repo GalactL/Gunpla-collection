@@ -10,6 +10,11 @@ const MAX_HITS = 10_000;
 const SWEEP_MS = 10_000;
 const LIMIT = { max: 20, windowMs: 60_000 };
 const stateCookie = (value, maxAge) => `${STATE_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/auth; Max-Age=${maxAge}`;
+const BANNED_HTML = `<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compte suspendu</title></head>
+<body><main><h1>Compte suspendu</h1><p>Compte suspendu par un administrateur.</p><p><a href="/">Retour à l’accueil</a></p></main></body>
+</html>`;
 
 // Mode serveur seulement (index.js du serveur l'appelle quand authConfig.serverMode).
 // ctx : { db, authConfig, fetch?, env? } ; fetch et env sont injectables pour les tests.
@@ -102,13 +107,22 @@ export default function registerAuth(router, ctx) {
     if (query.get('error') || !code) throw new HttpError(400, 'Connexion annulée ou refusée.');
 
     const { providerId, displayName } = await fetchIdentity(params.provider, creds, { redirectUri: redirectUri(params.provider), code, verifier: entry.verifier, fetch: doFetch });
-    const { id } = db
+    const { id, banned_at: bannedAt } = db
       .prepare(
         `INSERT INTO users (provider, provider_id, display_name, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (provider, provider_id) DO UPDATE SET display_name = excluded.display_name RETURNING id`,
+         ON CONFLICT (provider, provider_id) DO UPDATE SET display_name = excluded.display_name RETURNING id, banned_at`,
       )
       .get(params.provider, providerId, displayName, new Date().toISOString());
     destroySession(db, req);
+    if (bannedAt) {
+      res.writeHead(403, {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': clear,
+        'cache-control': 'no-store',
+      });
+      res.end(BANNED_HTML);
+      return;
+    }
     res.writeHead(302, { location: '/', 'set-cookie': [createSession(db, id).cookie, clear], 'cache-control': 'no-store' });
     res.end();
   });

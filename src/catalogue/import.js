@@ -28,10 +28,11 @@ export function applyScope(db, since = null) {
     `UPDATE kits SET hidden = CASE WHEN (shelf IS NULL OR shelf NOT IN ${IN_SCOPE_SQL} OR imported_at < ?)
        AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.kit_id = kits.id) THEN 1
        WHEN ? IS NULL AND hidden = 1 AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.kit_id = kits.id) THEN 1
-       ELSE 0 END`,
+       ELSE 0 END
+     WHERE manual_override = 0`,
   ).run(...SCOPE_LABELS, since, since);
   // Supprimé (#27): in scope but absent from a successful import. Only the upsert resets it; without `since` it is left alone.
-  if (since) db.prepare(`UPDATE kits SET removed = 1 WHERE shelf IN ${IN_SCOPE_SQL} AND imported_at < ?`).run(...SCOPE_LABELS, since);
+  if (since) db.prepare(`UPDATE kits SET removed = 1 WHERE shelf IN ${IN_SCOPE_SQL} AND imported_at < ? AND manual_override = 0`).run(...SCOPE_LABELS, since);
 }
 
 const MAX_PAGES = 200;
@@ -43,11 +44,18 @@ const UPSERT = `
 INSERT INTO kits (source_id, raw_title, title, grade, scale, series, franchise, shelf, release_date, source_url, imported_at, hidden)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 ON CONFLICT(source_id) DO UPDATE SET
-  raw_title = excluded.raw_title, title = excluded.title, grade = excluded.grade, scale = excluded.scale,
-  series = excluded.series, franchise = excluded.franchise, shelf = excluded.shelf,
-  release_date = COALESCE(excluded.release_date, kits.release_date),
-  source_url = excluded.source_url,
-  imported_at = excluded.imported_at, hidden = 0, removed = 0`; // read_at is never touched
+  raw_title = CASE WHEN kits.manual_override = 1 THEN kits.raw_title ELSE excluded.raw_title END,
+  title = CASE WHEN kits.manual_override = 1 THEN kits.title ELSE excluded.title END,
+  grade = CASE WHEN kits.manual_override = 1 THEN kits.grade ELSE excluded.grade END,
+  scale = CASE WHEN kits.manual_override = 1 THEN kits.scale ELSE excluded.scale END,
+  series = CASE WHEN kits.manual_override = 1 THEN kits.series ELSE excluded.series END,
+  franchise = CASE WHEN kits.manual_override = 1 THEN kits.franchise ELSE excluded.franchise END,
+  shelf = CASE WHEN kits.manual_override = 1 THEN kits.shelf ELSE excluded.shelf END,
+  release_date = CASE WHEN kits.manual_override = 1 THEN kits.release_date ELSE COALESCE(excluded.release_date, kits.release_date) END,
+  source_url = CASE WHEN kits.manual_override = 1 THEN kits.source_url ELSE excluded.source_url END,
+  imported_at = excluded.imported_at,
+  hidden = CASE WHEN kits.manual_override = 1 THEN kits.hidden ELSE 0 END,
+  removed = 0`; // read_at is never touched
 
 export async function importMaquettes({ db, fetch = globalThis.fetch, delayMs = 1100, log = () => {} }) {
   const stats = { imported: 0, updated: 0, total: 0 };

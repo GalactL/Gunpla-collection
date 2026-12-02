@@ -90,7 +90,13 @@ export function createRouter({ allowedHosts = LOCAL_HOSTS, auth } = {}) {
   const resolveUser = (req) => {
     if (!serverMode) return LOCAL_USER;
     const s = readSession(auth.db, req);
-    return s && { id: s.id, displayName: s.displayName, admin: auth.config.admins.has(`${s.provider}:${s.providerId}`) };
+    if (!s) return null;
+    const envAdmin = auth.config.admins.has(`${s.provider}:${s.providerId}`);
+    const admin = envAdmin || Boolean(s.isAdmin);
+    const adminSource = envAdmin ? 'env' : s.isAdmin ? 'db' : null;
+    const user = { id: s.id, displayName: s.displayName, admin };
+    Object.defineProperty(user, 'adminSource', { value: adminSource, enumerable: false });
+    return user;
   };
   // Mode serveur : toute réponse JSON peut dépendre du cookie, donc jamais partagée ni mise en cache.
   const json = (res, status, data) => {

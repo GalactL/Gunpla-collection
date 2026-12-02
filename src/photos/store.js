@@ -63,15 +63,15 @@ export function markSearched(db, kitId) {
   return true;
 }
 
-// 'auto' never replaces a 'user' photo (returns null); 'user' replaces anything.
+// 'auto' never replaces a 'user' photo (returns null) unless force=true (admin); 'user' replaces anything.
 // Synchronous end to end, so the check and the write cannot interleave.
-export function savePhoto({ db, dataDir, kitId, bytes, kind, sourceUrl = null, uncertain = false }) {
+export function savePhoto({ db, dataDir, kitId, bytes, kind, sourceUrl = null, uncertain = false, force = false }) {
   if (bytes.length > MAX_BYTES) throw new HttpError(413, 'Image trop volumineuse (8 Mo max)');
   const ext = detectExt(bytes);
   if (!ext) throw new HttpError(400, "Format d'image non reconnu (JPEG, PNG ou WebP attendu)");
   if (!db.prepare('SELECT 1 FROM kits WHERE id = ?').get(kitId)) throw new HttpError(404, 'Kit introuvable');
   const old = getPhoto(db, kitId);
-  if (kind === 'auto' && old?.kind === 'user') return null;
+  if (kind === 'auto' && !force && old?.kind === 'user') return null;
 
   const dir = photosDir(dataDir);
   mkdirSync(dir, { recursive: true });
@@ -123,10 +123,43 @@ export function saveUserPhoto({ db, dataDir, userId, kitId, bytes }) {
   return { file, kind: 'user' };
 }
 
+// Remplace ou enregistre la photo officielle d'un kit (admin) : kind='auto', uncertain=0, remplace toute photo précédente.
+export function saveOfficialPhoto(db, dataDir, kitId, buf) {
+  return savePhoto({ db, dataDir, kitId, bytes: buf, kind: 'auto', sourceUrl: null, uncertain: false, force: true });
+}
+
+// Supprime la photo officielle d'un kit (ligne DB + fichier disque).
+export function deleteOfficialPhoto(db, dataDir, kitId) {
+  const old = getPhoto(db, kitId);
+  if (!old) return false;
+  db.prepare('DELETE FROM photos WHERE kit_id = ?').run(kitId);
+  rmFile(photosDir(dataDir), old.file);
+  return true;
+}
+
 // Ne touche qu'à la photo perso de cet utilisateur.
 export function deleteUserPhoto({ db, dataDir, userId, kitId }) {
   const old = getUserPhoto(db, userId, kitId);
-  if (!old) return;
+  if (!old) return false;
   db.prepare('DELETE FROM user_photos WHERE user_id = ? AND kit_id = ?').run(userId, kitId);
   rmFile(photosDir(dataDir), old.file);
+  return true;
+}
+
+// Supprime toutes les photos perso d'un utilisateur (fichiers disque + lignes DB).
+export function deleteAllUserPhotos(db, dataDir, userId) {
+  const rows = db.prepare('SELECT file FROM user_photos WHERE user_id = ?').all(userId);
+  db.prepare('DELETE FROM user_photos WHERE user_id = ?').run(userId);
+  const dir = photosDir(dataDir);
+  for (const r of rows) rmFile(dir, r.file);
+  return rows.length;
+}
+
+// Supprime toutes les photos perso liées à un kit (fichiers disque + lignes DB).
+export function deleteKitUserPhotos(db, dataDir, kitId) {
+  const rows = db.prepare('SELECT file FROM user_photos WHERE kit_id = ?').all(kitId);
+  db.prepare('DELETE FROM user_photos WHERE kit_id = ?').run(kitId);
+  const dir = photosDir(dataDir);
+  for (const r of rows) rmFile(dir, r.file);
+  return rows.length;
 }

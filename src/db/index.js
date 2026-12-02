@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS kits (
   price_state TEXT,
   price_checked_at TEXT,
   read_at TEXT,
-  removed INTEGER NOT NULL DEFAULT 0
+  removed INTEGER NOT NULL DEFAULT 0,
+  manual_override INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS photos (
   kit_id INTEGER PRIMARY KEY REFERENCES kits(id) ON DELETE CASCADE,
@@ -71,6 +72,8 @@ CREATE TABLE IF NOT EXISTS users (
   provider_id TEXT NOT NULL,
   display_name TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  banned_at TEXT,
   UNIQUE(provider, provider_id)
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -127,8 +130,15 @@ function migrate(db) {
       ['price_checked_at', 'TEXT'],
       ['read_at', 'TEXT'],
       ['removed', 'INTEGER NOT NULL DEFAULT 0'],
+      ['manual_override', 'INTEGER NOT NULL DEFAULT 0'],
     ]) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('kits') WHERE name = ?").get(col)) db.exec(`ALTER TABLE kits ADD COLUMN ${col} ${type}`);
+    }
+    for (const [col, type] of [
+      ['is_admin', 'INTEGER NOT NULL DEFAULT 0'],
+      ['banned_at', 'TEXT'],
+    ]) {
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = ?").get(col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
     }
     if (needScope) {
       applyScope(db);

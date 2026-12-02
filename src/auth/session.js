@@ -29,18 +29,25 @@ export function createSession(db, userId, now = Date.now()) {
   return { cookie: cookie(token, SESSION_MS / 1000), expiresAt };
 }
 
-// -> { id, provider, providerId, displayName } ou null (absente, inconnue ou expirée).
+// -> { id, provider, providerId, displayName, isAdmin, bannedAt } ou null (absente, inconnue, expirée ou bannie).
 export function readSession(db, req, now = Date.now()) {
   const token = tokenOf(req);
   if (!token) return null;
-  return (
+  const idHash = hash(token);
+  const row =
     db
       .prepare(
-        `SELECT u.id, u.provider, u.provider_id AS providerId, u.display_name AS displayName
+        `SELECT u.id, u.provider, u.provider_id AS providerId, u.display_name AS displayName,
+                u.is_admin AS isAdmin, u.banned_at AS bannedAt
          FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ?`,
       )
-      .get(hash(token), now) ?? null
-  );
+      .get(idHash, now) ?? null;
+  if (!row) return null;
+  if (row.bannedAt) {
+    db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(idHash);
+    return null;
+  }
+  return row;
 }
 
 export function destroySession(db, req, res) {
