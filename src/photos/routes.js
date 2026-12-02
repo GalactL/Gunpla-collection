@@ -6,33 +6,12 @@ import { RULES_VERSION, fetchPhotos, providersToTry, summarize } from './fetch.j
 import { gundamWikiProvider } from './gundamwiki.js';
 import { hljProvider } from './provider.js';
 import { shopifyProvider } from './shopify.js';
-import { MAX_BYTES, MIME, USER_MAX_BYTES, deleteUserPhoto, getLink, getPhoto, getUserPhoto, photosDir, savePhoto, saveUserPhoto } from './store.js';
+import { MIME, USER_MAX_BYTES, deleteUserPhoto, getLink, getPhoto, getUserPhoto, photosDir, readRaw, savePhoto, saveUserPhoto } from './store.js';
 
 // Strict positive integer BEFORE the id is used anywhere (path traversal guard).
 function kitIdOf(raw) {
   if (!/^[1-9]\d{0,14}$/.test(raw)) throw new HttpError(404, 'Introuvable');
   return Number(raw);
-}
-
-// Raw request body, capped. Keeps draining (without storing) past the cap so the
-// client gets the 413 instead of a connection reset.
-function readRaw(req, max = MAX_BYTES) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size <= max) chunks.push(c);
-      else if (size > 4 * max) {
-        reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`));
-        req.destroy();
-      }
-    });
-    req.on('end', () =>
-      size > max ? reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`)) : resolve(Buffer.concat(chunks)),
-    );
-    req.on('error', reject);
-  });
 }
 
 // ctx extras (tests): providers, fetch, now. Providers are ranked best first: HLJ, then the five Shopify stores (no key), then the Gundam wiki (last resort).

@@ -10,6 +10,7 @@ import { loadAuthConfig } from '../../src/auth/config.js';
 import { createSession, readSession } from '../../src/auth/session.js';
 import registerAuth from '../../src/auth/routes.js';
 import { applyScope, importMaquettes } from '../../src/catalogue/import.js';
+import pricesRoutes from '../../src/catalogue/prices-routes.js';
 import { photosDir, savePhoto, saveUserPhoto } from '../../src/photos/store.js';
 import { PNG, addKit, startApp, tmpDataDir } from '../helpers/index.js';
 import { fakeSite } from '../catalogue/fake-site.js';
@@ -251,9 +252,14 @@ test('utilisateurs : liste, compteurs, révocation sessions, promotion/rétrogra
     assert.equal((await call(bossCookie, 'PATCH', `/api/admin/users/${bossId}`, { banned: true })).status, 409);
     assert.equal((await call(bossCookie, 'DELETE', `/api/admin/users/${bossId}`)).status, 409);
 
-    // Protection ADMIN_IDS (403)
+    // Protection ADMIN_IDS (403) : aucune mutation admin ou banned autorisée
     assert.equal((await call(bobCookie, 'PATCH', `/api/admin/users/${bossId}`, { banned: true })).status, 403);
+    assert.equal((await call(bobCookie, 'PATCH', `/api/admin/users/${bossId}`, { banned: false })).status, 403);
     assert.equal((await call(bobCookie, 'PATCH', `/api/admin/users/${bossId}`, { admin: false })).status, 403);
+    assert.equal((await call(bobCookie, 'PATCH', `/api/admin/users/${bossId}`, { admin: true })).status, 403);
+    assert.equal(db.prepare('SELECT is_admin FROM users WHERE id = ?').get(bossId).is_admin, 0);
+    assert.equal((await call(bossCookie, 'PATCH', `/api/admin/users/${bossId}`, { admin: true })).status, 403);
+    assert.equal(db.prepare('SELECT is_admin FROM users WHERE id = ?').get(bossId).is_admin, 0);
     assert.equal((await call(bobCookie, 'DELETE', `/api/admin/users/${bossId}`)).status, 403);
 
     // Rétrogradation admin DB -> perd l'accès admin
@@ -433,6 +439,7 @@ test('catalogue admin : liste filtrée/paginée, CRUD manuel, protection 409 cop
     assert.equal(created.body.manualOverride, true);
     assert.equal(created.body.price_cents, 6990);
     assert.equal(created.body.price_state, 'priced');
+    assert.equal(created.body.imported_at, null);
     assert.equal(created.body.hidden, 0);
     const manualId = created.body.id;
 
@@ -592,3 +599,79 @@ test('modération collections : lecture filtrée et suppression exemplaires & ph
     assert.equal((await call(bossCookie, 'GET', `/api/admin/user-photos/${aliceId}/${k1}`)).status, 404);
     assert.equal((await call(bossCookie, 'DELETE', `/api/admin/user-photos/${aliceId}/${k1}`)).status, 404);
   }));
+
+test('migration au redémarrage : un kit manuel (franchise null, series Custom) est préservé par openDb()', () => {
+  const tmp = tmpDataDir();
+  try {
+    let db = openDb(tmp.dir);
+    const kitId = Number(
+      db
+        .prepare(
+          `INSERT INTO kits (source_id, raw_title, title, series, franchise, manual_override)
+           VALUES ('manual:test-1', 'Gundam RX-78-2 Custom', 'Gundam RX-78-2 Custom', 'Custom', NULL, 1)`,
+        )
+        .run().lastInsertRowid,
+    );
+    db.close();
+
+    db = openDb(tmp.dir);
+    const row = db.prepare('SELECT franchise, series, manual_override FROM kits WHERE id = ?').get(kitId);
+    assert.equal(row.franchise, null);
+    assert.equal(row.series, 'Custom');
+    assert.equal(row.manual_override, 1);
+    db.close();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test('relevé de prix : manual_override = 1 exclut le kit du rafraîchissement des prix', async () => {
+  const tmp = tmpDataDir();
+  const db = openDb(tmp.dir);
+  try {
+    const kAuto = Number(
+      db
+        .prepare(
+          `INSERT INTO kits (source_id, raw_title, title, release_date, source_url, hidden, manual_override)
+           VALUES ('1327128', 'Kit Auto', 'Kit Auto', '2026-01-01', 'https://www.canalbd.net/articles/1327128', 0, 0)`,
+        )
+        .run().lastInsertRowid,
+    );
+    const kManual = Number(
+      db
+        .prepare(
+          `INSERT INTO kits (source_id, raw_title, title, release_date, source_url, hidden, price_cents, price_source, price_state, manual_override)
+           VALUES ('1327129', 'Kit Manuel', 'Kit Manuel', '2026-01-01', 'https://www.canalbd.net/articles/1327129', 0, 5500, 'manual', 'priced', 1)`,
+        )
+        .run().lastInsertRowid,
+    );
+
+    const requestedUrls = [];
+    const fakeFetch = async (url) => {
+      requestedUrls.push(String(url));
+      return new Response('<div class="product-offers"><div class="product-offer-price"><span class="product-offer-price-value">29,90 €</span></div></div>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+    };
+
+    const jobs = {};
+    pricesRoutes(createRouter(), { db, fetch: fakeFetch, delayMs: 0, jobs });
+    await jobs.prices();
+
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].includes('1327128'));
+    assert.ok(!requestedUrls.some((u) => u.includes('1327129')));
+
+    const manualAfter = db.prepare('SELECT price_cents, price_source, price_state FROM kits WHERE id = ?').get(kManual);
+    assert.deepEqual({ ...manualAfter }, { price_cents: 5500, price_source: 'manual', price_state: 'priced' });
+    const autoAfter = db.prepare('SELECT price_cents, price_source, price_state, price_checked_at FROM kits WHERE id = ?').get(kAuto);
+    assert.equal(autoAfter.price_cents, 2990);
+    assert.equal(autoAfter.price_source, 'canalbd');
+    assert.equal(autoAfter.price_state, 'priced');
+    assert.ok(autoAfter.price_checked_at);
+  } finally {
+    db.close();
+    tmp.cleanup();
+  }
+});

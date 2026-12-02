@@ -8,6 +8,27 @@ export const USER_MAX_BYTES = 2 * 1024 * 1024;
 export const USER_MAX_PHOTOS = 50;
 export const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
+// Raw request body, capped. Keeps draining (without storing) past the cap so the
+// client gets the 413 instead of a connection reset.
+export function readRaw(req, max = MAX_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size <= max) chunks.push(c);
+      else if (size > 4 * max) {
+        reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`));
+        req.destroy();
+      }
+    });
+    req.on('end', () =>
+      size > max ? reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`)) : resolve(Buffer.concat(chunks)),
+    );
+    req.on('error', reject);
+  });
+}
+
 // Image type from magic bytes only (never trust Content-Type or file names).
 function detectExt(b) {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
@@ -123,18 +144,23 @@ export function saveUserPhoto({ db, dataDir, userId, kitId, bytes }) {
   return { file, kind: 'user' };
 }
 
+export function unlinkPhotoFiles(dataDir, files) {
+  const dir = photosDir(dataDir);
+  for (const file of files) rmFile(dir, file);
+}
+
 // Remplace ou enregistre la photo officielle d'un kit (admin) : kind='auto', uncertain=0, remplace toute photo précédente.
 export function saveOfficialPhoto(db, dataDir, kitId, buf) {
   return savePhoto({ db, dataDir, kitId, bytes: buf, kind: 'auto', sourceUrl: null, uncertain: false, force: true });
 }
 
-// Supprime la photo officielle d'un kit (ligne DB + fichier disque).
-export function deleteOfficialPhoto(db, dataDir, kitId) {
+// Supprime la photo officielle d'un kit (ligne DB ; fichier disque sauf unlink: false).
+export function deleteOfficialPhoto(db, dataDir, kitId, { unlink = true } = {}) {
   const old = getPhoto(db, kitId);
-  if (!old) return false;
+  if (!old) return null;
   db.prepare('DELETE FROM photos WHERE kit_id = ?').run(kitId);
-  rmFile(photosDir(dataDir), old.file);
-  return true;
+  if (unlink) rmFile(photosDir(dataDir), old.file);
+  return old.file;
 }
 
 // Ne touche qu'à la photo perso de cet utilisateur.
@@ -146,20 +172,18 @@ export function deleteUserPhoto({ db, dataDir, userId, kitId }) {
   return true;
 }
 
-// Supprime toutes les photos perso d'un utilisateur (fichiers disque + lignes DB).
-export function deleteAllUserPhotos(db, dataDir, userId) {
-  const rows = db.prepare('SELECT file FROM user_photos WHERE user_id = ?').all(userId);
+// Supprime toutes les photos perso d'un utilisateur (lignes DB ; fichiers disque sauf unlink: false).
+export function deleteAllUserPhotos(db, dataDir, userId, { unlink = true } = {}) {
+  const files = db.prepare('SELECT file FROM user_photos WHERE user_id = ?').all(userId).map((r) => r.file);
   db.prepare('DELETE FROM user_photos WHERE user_id = ?').run(userId);
-  const dir = photosDir(dataDir);
-  for (const r of rows) rmFile(dir, r.file);
-  return rows.length;
+  if (unlink) unlinkPhotoFiles(dataDir, files);
+  return files;
 }
 
-// Supprime toutes les photos perso liées à un kit (fichiers disque + lignes DB).
-export function deleteKitUserPhotos(db, dataDir, kitId) {
-  const rows = db.prepare('SELECT file FROM user_photos WHERE kit_id = ?').all(kitId);
+// Supprime toutes les photos perso liées à un kit (lignes DB ; fichiers disque sauf unlink: false).
+export function deleteKitUserPhotos(db, dataDir, kitId, { unlink = true } = {}) {
+  const files = db.prepare('SELECT file FROM user_photos WHERE kit_id = ?').all(kitId).map((r) => r.file);
   db.prepare('DELETE FROM user_photos WHERE kit_id = ?').run(kitId);
-  const dir = photosDir(dataDir);
-  for (const r of rows) rmFile(dir, r.file);
-  return rows.length;
+  if (unlink) unlinkPhotoFiles(dataDir, files);
+  return files;
 }

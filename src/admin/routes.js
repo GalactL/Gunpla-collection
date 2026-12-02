@@ -13,7 +13,9 @@ import {
   deleteUserPhoto,
   getUserPhoto,
   photosDir,
+  readRaw,
   saveOfficialPhoto,
+  unlinkPhotoFiles,
 } from '../photos/store.js';
 
 const MAX_LIMIT = 100;
@@ -83,25 +85,6 @@ function parsePriceCents(v) {
     throw new HttpError(400, 'Le champ « price_cents » doit être un entier positif ou null');
   }
   return v;
-}
-
-function readRaw(req, max = MAX_BYTES) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size <= max) chunks.push(c);
-      else if (size > 4 * max) {
-        reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`));
-        req.destroy();
-      }
-    });
-    req.on('end', () =>
-      size > max ? reject(new HttpError(413, `Image trop volumineuse (${max / 1024 / 1024} Mo max)`)) : resolve(Buffer.concat(chunks)),
-    );
-    req.on('error', reject);
-  });
 }
 
 const isEnvAdmin = (authConfig, row) => authConfig.admins.has(`${row.provider}:${row.provider_id}`);
@@ -221,8 +204,8 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       if (body.admin === false) throw new HttpError(409, 'Impossible de vous retirer vos propres droits administrateur.');
     }
     if (isEnvAdmin(authConfig, target)) {
-      if (body.banned === true) throw new HttpError(403, 'Impossible de bannir un administrateur défini par ADMIN_IDS.');
-      if (body.admin === false) throw new HttpError(403, 'Impossible de rétrograder un administrateur défini par ADMIN_IDS.');
+      if (hasBanned) throw new HttpError(403, 'Impossible de modifier le bannissement d’un administrateur défini par ADMIN_IDS.');
+      if (hasAdmin) throw new HttpError(403, 'Impossible de modifier les droits d’un administrateur défini par ADMIN_IDS.');
     }
 
     db.exec('BEGIN');
@@ -251,9 +234,10 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
     if (target.id === actor.id) throw new HttpError(409, 'Impossible de supprimer votre propre compte.');
     if (isEnvAdmin(authConfig, target)) throw new HttpError(403, 'Impossible de supprimer un administrateur défini par ADMIN_IDS.');
 
+    let filesToDelete;
     db.exec('BEGIN');
     try {
-      deleteAllUserPhotos(db, dataDir, targetId);
+      filesToDelete = deleteAllUserPhotos(db, dataDir, targetId, { unlink: false });
       db.prepare('DELETE FROM copies WHERE user_id = ?').run(targetId);
       db.prepare('DELETE FROM users WHERE id = ?').run(targetId);
       db.exec('COMMIT');
@@ -261,6 +245,7 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       db.exec('ROLLBACK');
       throw err;
     }
+    unlinkPhotoFiles(dataDir, filesToDelete);
   });
 
   // --- Catalogue global ---
@@ -317,9 +302,9 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       .prepare(
         `INSERT INTO kits (source_id, raw_title, title, grade, scale, series, franchise, shelf, release_date,
                            imported_at, hidden, price_cents, price_source, price_state, price_checked_at, manual_override)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 1)`,
       )
-      .run(sourceId, title, title, grade, scale, series, franchise, shelf, releaseDate, now, hidden, priceCents, priceSource, priceState, priceCheckedAt);
+      .run(sourceId, title, title, grade, scale, series, franchise, shelf, releaseDate, hidden, priceCents, priceSource, priceState, priceCheckedAt);
 
     res.setHeader('cache-control', 'private, no-store');
     res.setHeader('vary', 'cookie');
@@ -378,10 +363,12 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       throw new HttpError(409, 'Impossible de supprimer un kit présent dans des collections ; masquez-le plutôt.');
     }
 
+    const filesToDelete = [];
     db.exec('BEGIN');
     try {
-      deleteOfficialPhoto(db, dataDir, kitId);
-      deleteKitUserPhotos(db, dataDir, kitId);
+      const officialFile = deleteOfficialPhoto(db, dataDir, kitId, { unlink: false });
+      if (officialFile) filesToDelete.push(officialFile);
+      filesToDelete.push(...deleteKitUserPhotos(db, dataDir, kitId, { unlink: false }));
       db.prepare('DELETE FROM image_links WHERE kit_id = ?').run(kitId);
       db.prepare('DELETE FROM photo_refusals WHERE kit_id = ?').run(kitId);
       db.prepare('DELETE FROM kit_reads WHERE kit_id = ?').run(kitId);
@@ -391,11 +378,15 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       db.exec('ROLLBACK');
       throw err;
     }
+    unlinkPhotoFiles(dataDir, filesToDelete);
   });
 
   router.add('PUT', '/api/admin/kits/:id/photo', async (req, res, { params }) => {
     requireAdmin(req);
     const kitId = idOf(params.id, 'Kit introuvable');
+    if (!db.prepare('SELECT 1 FROM kits WHERE id = ?').get(kitId)) {
+      throw new HttpError(404, 'Kit introuvable');
+    }
     const bytes = await readRaw(req, MAX_BYTES);
     const saved = saveOfficialPhoto(db, dataDir, kitId, bytes);
     return { ...saved, uncertain: 0 };

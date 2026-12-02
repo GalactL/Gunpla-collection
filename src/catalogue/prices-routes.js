@@ -16,7 +16,7 @@ export default function routes(router, { db, fetch = globalThis.fetch, delayMs =
   );
 
   async function job() {
-    const kits = db.prepare('SELECT id, source_id, release_date, source_url FROM kits WHERE hidden = 0 ORDER BY id').all();
+    const kits = db.prepare('SELECT id, source_id, release_date, source_url FROM kits WHERE hidden = 0 AND manual_override = 0 ORDER BY id').all();
     const s = { priced: 0, unavailable: 0, errors: 0, skipped: 0, stopped: null };
     progress = { done: 0, total: kits.length };
     try {

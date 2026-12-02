@@ -110,7 +110,7 @@ export default function registerAuth(router, ctx) {
     const { id, banned_at: bannedAt } = db
       .prepare(
         `INSERT INTO users (provider, provider_id, display_name, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (provider, provider_id) DO UPDATE SET display_name = excluded.display_name RETURNING id, banned_at`,
+         ON CONFLICT (provider, provider_id) DO UPDATE SET display_name = CASE WHEN users.banned_at IS NULL THEN excluded.display_name ELSE users.display_name END RETURNING id, banned_at`,
       )
       .get(params.provider, providerId, displayName, new Date().toISOString());
     destroySession(db, req);

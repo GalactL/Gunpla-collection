@@ -110,16 +110,10 @@ function migrate(db) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name = 'user_id'").get()) {
     db.exec('ALTER TABLE copies ADD COLUMN user_id INTEGER');
   }
-  const todo = db.prepare('SELECT id, raw_title FROM kits WHERE franchise IS NULL').all();
-  const set = db.prepare('UPDATE kits SET franchise = ?, series = ? WHERE id = ?');
   const needScope = !db.prepare("SELECT 1 FROM pragma_table_info('kits') WHERE name = 'hidden'").get();
   const needRemoved = !db.prepare("SELECT 1 FROM pragma_table_info('kits') WHERE name = 'removed'").get();
   db.exec('BEGIN');
   try {
-    for (const k of todo) {
-      const c = cleanTitle(k.raw_title);
-      set.run(c.franchise, c.series, k.id);
-    }
     // Catalogue scope (#16): hidden + price columns, only ALTERed when missing. The masking and the franchise
     // relabel run once, when hidden is added, so a later restart never re-hides or relabels anything.
     for (const [col, type] of [
@@ -139,6 +133,12 @@ function migrate(db) {
       ['banned_at', 'TEXT'],
     ]) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = ?").get(col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
+    }
+    const todo = db.prepare('SELECT id, raw_title FROM kits WHERE franchise IS NULL AND manual_override = 0').all();
+    const set = db.prepare('UPDATE kits SET franchise = ?, series = ? WHERE id = ?');
+    for (const k of todo) {
+      const c = cleanTitle(k.raw_title);
+      set.run(c.franchise, c.series, k.id);
     }
     if (needScope) {
       applyScope(db);
