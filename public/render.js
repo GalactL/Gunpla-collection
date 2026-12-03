@@ -292,7 +292,45 @@ export const emptyCollection = () =>
 const FILTERS_C = [['', 'Tous'], ['souhaite', 'Souhaités'], ['possede', 'Possédés'], ['monte', 'Montés']];
 export const CSORTS = [['recent', 'ajout récent'], ['title', 'titre'], ['date', 'date d’achat'], ['price', 'prix payé']];
 
-export function collectionMain(copies) {
+export function avatarHtml(user, cls = '') {
+  const extra = cls ? ` ${cls}` : '';
+  if (user?.hasAvatar) {
+    const v = user.v ? `?v=${user.v}` : '';
+    return `<img class="avatar${extra}" src="/avatars/${user.id}${v}" alt="" loading="lazy" decoding="async">`;
+  }
+  const initial = (String(user?.displayName ?? '').trim()[0] || '?').toUpperCase();
+  return `<span class="avatar monogram${extra}" aria-hidden="true">${esc(initial)}</span>`;
+}
+
+export function profileSettingsHtml(profile) {
+  const bio = profile.bio ?? '';
+  return `<section class="pub-profile" aria-labelledby="pub-prof-h">
+<div class="pub-prof-head"><h2 id="pub-prof-h">Profil public</h2><a class="lk" id="prof-link" href="/collections/${profile.id}"${profile.isPublic ? '' : ' hidden'}>Voir ma page publique</a></div>
+<div class="pub-prof-body">
+<div class="pub-prof-av">
+<div class="pub-av-wrap" id="prof-avatar-preview">${avatarHtml(profile)}</div>
+<div class="pub-av-acts">
+<button type="button" class="btn sm" id="prof-av-up">Choisir une photo</button>
+<button type="button" class="btn sm warn" id="prof-av-del"${profile.hasAvatar ? '' : ' hidden'}>Supprimer la photo</button>
+<input type="file" id="prof-av-file" accept="image/jpeg,image/png,image/webp" hidden>
+</div>
+</div>
+<form class="pub-prof-form" id="prof-form">
+<label class="chk pub-toggle"><input type="checkbox" id="prof-public"${profile.isPublic ? ' checked' : ''}> Rendre ma collection publique</label>
+<div class="pub-bio-field">
+<div class="pub-bio-head"><label class="lab" for="prof-bio">Bio</label><span class="pub-bio-cnt" id="prof-bio-cnt">${bio.length} / 280</span></div>
+<textarea class="fld" id="prof-bio" name="bio" rows="2" maxlength="280" placeholder="Présentez votre collection (280 caractères max)…">${esc(bio)}</textarea>
+</div>
+<div class="pub-prof-acts">
+<button type="submit" class="btn sm pri" id="prof-save">Enregistrer</button>
+<p class="pub-status" id="prof-status" role="status"></p>
+</div>
+</form>
+</div>
+</section>`;
+}
+
+export function collectionMain(copies, opts = {}) {
   const n = (s) => copies.filter((c) => !s || c.status === s).length;
   const bar = `<div class="cbar"><div class="sfilter" role="group" aria-label="Filtrer par statut">${FILTERS_C.map(
     ([s, l]) => `<button type="button" data-status="${s}" aria-pressed="${!s}">${l} <span class="n">${n(s)}</span></button>`,
@@ -301,7 +339,51 @@ export function collectionMain(copies) {
 <input class="fld q" type="search" id="cq" placeholder="Rechercher dans ma collection" aria-label="Rechercher dans ma collection">
 <label class="csort"><span class="vh">Tri</span><select class="fld" id="csort">${CSORTS.map(([v, l]) => `<option value="${v}">Tri : ${l}</option>`).join('')}</select></label></div>`;
   const recent = [...copies].sort((a, b) => b.id - a.id);
-  return `<h1 class="vh">Ma collection</h1>${copies.length ? bar : ''}<div id="ledger">${copies.length ? ledger(recent, copies) : emptyCollection()}</div>`;
+  const prof = opts?.serverMode && opts?.profile ? profileSettingsHtml(opts.profile) : '';
+  return `<h1 class="vh">Ma collection</h1>${prof}${copies.length ? bar : ''}<div id="ledger">${copies.length ? ledger(recent, copies) : emptyCollection()}</div>`;
+}
+
+export function collectionsDirectoryMain(users = []) {
+  const head = '<div class="pub-head"><h1>Collections publiques</h1></div>';
+  if (!users.length) {
+    return `${head}${titleCard('Aucune collection publique pour le moment.', 'Les membres peuvent activer le partage de leur collection depuis la page Ma collection.', '')}`;
+  }
+  const cards = users
+    .map(
+      (u) => `<a class="pcard" href="/collections/${u.id}">
+<div class="pcard-top">${avatarHtml(u)}<div class="pcard-id"><h2 class="pcard-name">${esc(u.displayName)}</h2><div class="pcard-counts"><span>Wishlist · <b>${u.wishlistCount}</b></span><span>Collection · <b>${u.collectionCount}</b></span></div></div></div>
+${u.bio ? `<p class="pcard-bio">${esc(u.bio)}</p>` : ''}
+</a>`,
+    )
+    .join('');
+  return `${head}<div class="collections-grid">${cards}</div>`;
+}
+
+function pubKitCard(k) {
+  const badges = plate(k, 'ov');
+  const sub = [k.franchise ?? 'Autre', k.series].filter(Boolean).map(esc).join(' · ');
+  return `<article class="card pub-card" data-kit="${k.kit_id}">${tray(k, k.kit_id).replace(/<\/div>$/, `${badges}</div>`)}
+<div class="cbody">
+<h2 class="ttl"><a href="/kit/${k.kit_id}">${esc(k.title)}</a></h2>
+<p class="sub">${sub}</p>
+${k.removed ? `<div class="meta-row">${goneTag}</div>` : ''}
+<div class="pub-st">${gauge(k.status)}</div>
+</div>
+</article>`;
+}
+
+export function publicCollectionMain({ user, wishlist = [], collection = [] }, activeTab = 'collection') {
+  const tab = activeTab === 'wishlist' ? 'wishlist' : 'collection';
+  const colPanel = collection.length ? `<div class="grid pub-list">${collection.map(pubKitCard).join('')}</div>` : '<p class="pub-empty-tab">Aucun kit dans cette collection.</p>';
+  const wishPanel = wishlist.length ? `<div class="grid pub-list">${wishlist.map(pubKitCard).join('')}</div>` : '<p class="pub-empty-tab">Aucun kit dans cette wishlist.</p>';
+  return `<nav class="crumb" aria-label="Fil d’Ariane"><a href="/collections">← Collections publiques</a></nav>
+<header class="phead">${avatarHtml(user, 'lg')}<div class="phead-info"><h1>${esc(user.displayName)}</h1>${user.bio ? `<p class="pbio">${esc(user.bio)}</p>` : ''}</div></header>
+<div class="ptabs" role="tablist" aria-label="Sections de la collection publique">
+<button type="button" class="ptab" role="tab" id="tab-pub-collection" aria-selected="${tab === 'collection'}" aria-controls="panel-pub-collection" data-pub-tab="collection"${tab === 'collection' ? '' : ' tabindex="-1"'}>Collection <small>${collection.length}</small></button>
+<button type="button" class="ptab" role="tab" id="tab-pub-wishlist" aria-selected="${tab === 'wishlist'}" aria-controls="panel-pub-wishlist" data-pub-tab="wishlist"${tab === 'wishlist' ? '' : ' tabindex="-1"'}>Wishlist <small>${wishlist.length}</small></button>
+</div>
+<section id="panel-pub-collection" role="tabpanel" aria-labelledby="tab-pub-collection" class="pub-panel"${tab === 'collection' ? '' : ' hidden'}>${colPanel}</section>
+<section id="panel-pub-wishlist" role="tabpanel" aria-labelledby="tab-pub-wishlist" class="pub-panel"${tab === 'wishlist' ? '' : ' hidden'}>${wishPanel}</section>`;
 }
 
 // mode 'add' (from the catalogue: Possédé / Monté, nothing pre-selected) or 'edit' (any status).

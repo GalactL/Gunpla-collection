@@ -1,4 +1,4 @@
-import { PAGE, activeChips, card, photoPanel, tray, focusOrder, missTray, nextImage, shown, catalogueMain, editorHtml, emptyCollection, esc, gradeList, kitsLabel, ledger, parsePrice, priceDone, results, seriesOptions } from './render.js';
+import { PAGE, activeChips, avatarHtml, card, photoPanel, tray, focusOrder, missTray, nextImage, shown, catalogueMain, editorHtml, emptyCollection, esc, gradeList, kitsLabel, ledger, parsePrice, priceDone, results, seriesOptions } from './render.js';
 import { chunks, fromCatalogue, keyOf, parseSaved } from './position.js';
 import './account.js'; // barre de connexion et droits : sans effet en mode local
 
@@ -12,6 +12,9 @@ const on = (type, sel, fn) =>
 const boot = JSON.parse($('#boot').textContent);
 const view = document.body.dataset.view;
 const kits = new Map((boot.kits || []).map((k) => [k.id, k]));
+if (boot.publicCollection) {
+  for (const c of [...(boot.publicCollection.wishlist || []), ...(boot.publicCollection.collection || [])]) kits.set(c.kit_id, c);
+}
 const owned = boot.owned || {};
 const places = new Set(boot.places);
 let copies = boot.copies || [];
@@ -165,13 +168,14 @@ async function reloadData() {
     copies = await api('GET', '/api/copies');
     return renderLedger();
   }
-  if (!all.total || view === 'kit') return;
+  if (!all.total || view !== 'catalogue') return;
   // Rebuild the whole block (facets included), keeping the current filter state.
   const f = $('#filters') ? filters() : {};
   const [facets, page] = await Promise.all([facetsFor(f.franchise), api('GET', `/api/kits?${new URLSearchParams({ ...f, limit: PAGE })}`)]);
   page.kits.forEach((k) => kits.set(k.id, k));
   $('#main').innerHTML = catalogueMain({ facets, filters: f, dbTotal: all.total, ...page, owned });
   syncDensity();
+  observeMore();
 }
 
 /* Catalogue: the form holds the filter state; the URL mirrors it */
@@ -199,10 +203,30 @@ function appendCards(box, r) {
   const m = $('.more', box);
   m.hidden = grid.children.length >= r.total;
   $('span', m).textContent = `${grid.children.length} sur ${r.total}`;
+  observeMore();
 }
 let seq = 0;
+let loadingMore = false;
+let moreObs = null;
+function observeMore() {
+  moreObs?.disconnect();
+  moreObs = null;
+  if (view !== 'catalogue' || !('IntersectionObserver' in globalThis)) return;
+  const m = $('#results .more');
+  if (!m || m.hidden) return;
+  moreObs = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting) && !restoring && !loadingMore) load(true);
+    },
+    { rootMargin: '400px 0px' },
+  );
+  moreObs.observe(m);
+}
 async function load(append = false) {
+  if (append && (loadingMore || restoring || $('#results')?.getAttribute('aria-busy') === 'true')) return;
   if (!priceOk()) return;
+  if (!append) loadingMore = false;
+  else loadingMore = true;
   const f = filters();
   const p = new URLSearchParams(f);
   if (!append) {
@@ -225,16 +249,26 @@ async function load(append = false) {
     $('#count').textContent = kitsLabel(r.total);
     const chips = $('#active-chips');
     if (chips) chips.innerHTML = activeChips(f);
-    if (!append) return void (box.innerHTML = results({ ...r, owned }, f));
+    if (!append) {
+      box.innerHTML = results({ ...r, owned }, f);
+      observeMore();
+      return;
+    }
+    const focusInMore = $('.more', box)?.contains(document.activeElement);
     appendCards(box, r);
-    if ($('.more', box).hidden) $('button', grid.children[shown])?.focus();
+    if (focusInMore && $('.more', box).hidden && grid.children[shown]) $('button', grid.children[shown])?.focus();
   } catch (e) {
     if (my !== seq) return;
+    moreObs?.disconnect();
+    moreObs = null;
     // "Afficher plus" keeps the cards already loaded.
     if (append) toast(`Chargement impossible : ${e.message}`);
     else box.innerHTML = `<p class="nores err" role="alert">Chargement impossible : ${esc(e.message)}</p>`;
   } finally {
-    if (my === seq) box.removeAttribute('aria-busy');
+    if (my === seq) {
+      if (append) loadingMore = false;
+      box.removeAttribute('aria-busy');
+    }
     syncDensity();
   }
 }
@@ -396,7 +430,10 @@ if (view === 'catalogue') {
       }
       syncDensity();
       scrollTo(0, saved.scrollY);
+      observeMore();
     })();
+  } else {
+    observeMore();
   }
 }
 // Kit page: « ← Catalogue Maquettes » goes back when we came from the catalogue (restores filters and position); otherwise it follows its href.
@@ -671,6 +708,7 @@ on('click', '[data-act=verify]', async (b) => {
       const next = focusOrder(ids, ids.indexOf(id)).map((i) => $(`.card[data-kit="${i}"] [data-act=photo]`)).find(Boolean);
       (next || $('#main')).focus();
     }
+    observeMore();
   } else if (live && k) {
     live.outerHTML = card(k, owned[id]);
     $(`.card[data-kit="${id}"] [data-act=photo]`)?.focus();
@@ -841,3 +879,159 @@ on('click', 'tr[data-copy]', (tr, e) => {
   const c = copies.find((x) => x.id === Number(tr.dataset.copy));
   if (c) openEditor('edit', c, `tr[data-copy="${c.id}"] .ttl`);
 });
+
+/* Profil public (Ma collection, mode serveur) */
+if (view === 'collection' && $('#prof-form')) {
+  let profile = boot.profile || null;
+  const setStatus = (msg, isErr = false) => {
+    const el = $('#prof-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('err', isErr);
+  };
+  const syncAvatar = () => {
+    const wrap = $('#prof-avatar-preview');
+    if (wrap && profile) wrap.innerHTML = avatarHtml(profile);
+    const delBtn = $('#prof-av-del');
+    if (delBtn && profile) delBtn.hidden = !profile.hasAvatar;
+  };
+
+  on('change', '#prof-public', async (cb) => {
+    const next = cb.checked;
+    cb.disabled = true;
+    try {
+      const updated = await api('PATCH', '/api/profile', { is_public: next });
+      profile = { ...profile, ...updated };
+      const link = $('#prof-link');
+      if (link) link.hidden = !profile.isPublic;
+      const msg = profile.isPublic ? 'Collection rendue publique' : 'Collection repassée en privé';
+      setStatus(msg);
+      toast(msg);
+    } catch (e) {
+      cb.checked = !next;
+      setStatus(`Enregistrement impossible : ${e.message}`, true);
+      toast(`Enregistrement impossible : ${e.message}`);
+    } finally {
+      cb.disabled = false;
+    }
+  });
+
+  on('input', '#prof-bio', (ta) => {
+    const cnt = $('#prof-bio-cnt');
+    if (cnt) cnt.textContent = `${ta.value.length} / 280`;
+  });
+
+  on('submit', '#prof-form', async (f, e) => {
+    e.preventDefault();
+    const save = $('#prof-save');
+    const ta = $('#prof-bio');
+    if (!ta) return;
+    if (save) save.disabled = true;
+    try {
+      const updated = await api('PATCH', '/api/profile', { bio: ta.value });
+      profile = { ...profile, ...updated };
+      ta.value = profile.bio;
+      const cnt = $('#prof-bio-cnt');
+      if (cnt) cnt.textContent = `${profile.bio.length} / 280`;
+      setStatus('Profil enregistré.');
+      toast('Profil enregistré');
+    } catch (err) {
+      setStatus(`Enregistrement impossible : ${err.message}`, true);
+      toast(`Enregistrement impossible : ${err.message}`);
+    } finally {
+      if (save) save.disabled = false;
+    }
+  });
+
+  on('click', '#prof-av-up', () => {
+    const input = $('#prof-av-file');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  });
+
+  on('change', '#prof-av-file', async (input) => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!TYPES.includes(file.type)) {
+      const msg = 'Format accepté : JPEG, PNG ou WebP.';
+      setStatus(msg, true);
+      return toast(msg);
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      const msg = 'Image trop volumineuse (2 Mo maximum).';
+      setStatus(msg, true);
+      return toast(msg);
+    }
+    const upBtn = $('#prof-av-up');
+    upBtn?.setAttribute('aria-disabled', 'true');
+    setStatus('Envoi de la photo…');
+    try {
+      const r = await fetch('/api/profile/avatar', { method: 'PUT', headers: { 'content-type': file.type }, body: file }).catch(() => {
+        throw new Error('serveur injoignable');
+      });
+      const data = r.status === 204 ? null : await r.json().catch(() => null);
+      if (!r.ok) throw new Error(data?.error || `erreur ${r.status}`);
+      profile = { ...profile, hasAvatar: true, v: Date.now() };
+      syncAvatar();
+      setStatus('Photo de profil enregistrée.');
+      toast('Photo de profil enregistrée');
+    } catch (err) {
+      setStatus(`Photo non enregistrée : ${err.message}`, true);
+      toast(`Photo non enregistrée : ${err.message}`);
+    } finally {
+      upBtn?.removeAttribute('aria-disabled');
+    }
+  });
+
+  on('click', '#prof-av-del', async (btn) => {
+    if (btn.getAttribute('aria-disabled') === 'true') return;
+    btn.setAttribute('aria-disabled', 'true');
+    try {
+      await api('DELETE', '/api/profile/avatar');
+      profile = { ...profile, hasAvatar: false, v: undefined };
+      syncAvatar();
+      setStatus('Photo de profil supprimée.');
+      toast('Photo de profil supprimée');
+    } catch (err) {
+      setStatus(`Suppression impossible : ${err.message}`, true);
+      toast(`Suppression impossible : ${err.message}`);
+    } finally {
+      btn.removeAttribute('aria-disabled');
+    }
+  });
+}
+
+/* Vue collection publique : onglets Collection / Wishlist */
+if (view === 'public-collection') {
+  const selectPubTab = (name, focus = false) => {
+    const tabs = [...document.querySelectorAll('.ptabs [role=tab]')];
+    for (const t of tabs) {
+      const active = t.dataset.pubTab === name;
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+      if (active && focus) t.focus();
+    }
+    const colPanel = $('#panel-pub-collection');
+    const wishPanel = $('#panel-pub-wishlist');
+    if (colPanel) colPanel.hidden = name !== 'collection';
+    if (wishPanel) wishPanel.hidden = name !== 'wishlist';
+    const nextUrl = name === 'wishlist' ? `${location.pathname}?tab=wishlist` : location.pathname;
+    history.replaceState(null, '', nextUrl);
+  };
+  on('click', '.ptabs [data-pub-tab]', (b) => selectPubTab(b.dataset.pubTab));
+  on('keydown', '.ptabs [data-pub-tab]', (b, e) => {
+    const tabs = [...document.querySelectorAll('.ptabs [role=tab]')];
+    const i = tabs.indexOf(b);
+    if (i < 0) return;
+    let next = null;
+    if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+    else if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+    else if (e.key === 'Home') next = tabs[0];
+    else if (e.key === 'End') next = tabs[tabs.length - 1];
+    if (next) {
+      e.preventDefault();
+      selectPubTab(next.dataset.pubTab, true);
+    }
+  });
+}

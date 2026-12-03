@@ -7,6 +7,7 @@ import {
   LINK_COLUMNS,
   MAX_BYTES,
   MIME,
+  avatarsDir,
   deleteAllUserPhotos,
   deleteKitUserPhotos,
   deleteOfficialPhoto,
@@ -14,6 +15,7 @@ import {
   getUserPhoto,
   photosDir,
   readRaw,
+  rmFile,
   saveOfficialPhoto,
   unlinkPhotoFiles,
 } from '../photos/store.js';
@@ -229,7 +231,7 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
   router.add('DELETE', '/api/admin/users/:id', (req, res, { params }) => {
     const actor = requireAdmin(req);
     const targetId = idOf(params.id, 'Utilisateur introuvable');
-    const target = db.prepare('SELECT id, provider, provider_id FROM users WHERE id = ?').get(targetId);
+    const target = db.prepare('SELECT id, provider, provider_id, avatar_file FROM users WHERE id = ?').get(targetId);
     if (!target) throw new HttpError(404, 'Utilisateur introuvable');
     if (target.id === actor.id) throw new HttpError(409, 'Impossible de supprimer votre propre compte.');
     if (isEnvAdmin(authConfig, target)) throw new HttpError(403, 'Impossible de supprimer un administrateur défini par ADMIN_IDS.');
@@ -246,6 +248,7 @@ export default function registerAdmin(router, { db, dataDir, authConfig }) {
       throw err;
     }
     unlinkPhotoFiles(dataDir, filesToDelete);
+    if (target.avatar_file) rmFile(avatarsDir(dataDir), target.avatar_file);
   });
 
   // --- Catalogue global ---

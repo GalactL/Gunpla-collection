@@ -448,6 +448,50 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
 .adm-subtabs button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
 .adm-subtabs button:hover{color:var(--ink)}
 
+/* Collections publiques & profil */
+.avatar{display:block;width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;border:1px solid var(--rule);background:var(--tray)}
+.avatar.lg{width:72px;height:72px}
+.avatar.monogram{display:inline-grid;place-items:center;background:var(--ink);color:var(--paper);font:700 1.25rem/1 var(--display);letter-spacing:.02em;user-select:none}
+.avatar.monogram.lg{font-size:1.875rem}
+.pub-profile{display:grid;gap:14px;margin-bottom:20px;padding:18px 20px;background:var(--card);border:1px solid var(--rule);border-radius:8px}
+.pub-prof-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.pub-prof-head h2{font:700 1.25rem/1.2 var(--display);letter-spacing:.02em}
+.pub-prof-body{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px 24px;align-items:start}
+.pub-prof-av{display:flex;flex-direction:column;align-items:center;gap:10px}
+.pub-av-acts{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.pub-prof-form{display:grid;gap:12px;min-width:0}
+.pub-toggle{min-height:36px;font-weight:600;cursor:pointer}
+.pub-bio-field{display:grid;gap:6px}
+.pub-bio-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pub-bio-cnt{font-size:0.75rem;color:var(--ink-2)}
+.pub-bio-field textarea.fld{width:100%;min-height:64px;padding:8px 12px;resize:vertical}
+.pub-prof-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.pub-status{font-size:0.8125rem;color:var(--ink-2)}
+.pub-status.err{color:var(--red);font-weight:600}
+.pub-head{margin-bottom:20px}
+.pub-head h1{font:700 1.75rem/1.15 var(--display);letter-spacing:.02em}
+.collections-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px}
+.pcard{display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--card);border:1px solid var(--rule);border-radius:8px;text-decoration:none;transition:border-color .15s,box-shadow .15s,transform .12s}
+.pcard:hover{border-color:var(--ink-2);box-shadow:0 6px 20px rgb(0 0 0/.06);transform:translateY(-1px)}
+.pcard-top{display:flex;align-items:center;gap:14px;min-width:0}
+.pcard-id{display:grid;gap:4px;min-width:0}
+.pcard-name{font:700 1.125rem/1.2 var(--display);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard-counts{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:0.8125rem;color:var(--ink-2)}
+.pcard-counts b{color:var(--ink);font-weight:600}
+.pcard-bio{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:var(--ink-2);font-size:0.875rem;overflow-wrap:anywhere}
+.phead{display:flex;flex-wrap:wrap;align-items:center;gap:16px 22px;margin-bottom:24px;padding:22px 24px;background:var(--card);border:1px solid var(--rule);border-radius:10px}
+.phead-info{display:grid;gap:6px;min-width:0;flex:1}
+.phead h1{font:700 clamp(1.5rem,3vw,2.25rem)/1.12 var(--display);letter-spacing:.01em;overflow-wrap:anywhere}
+.pbio{max-width:68ch;color:var(--ink-2);white-space:pre-line;overflow-wrap:anywhere}
+.ptabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px;border-bottom:1px solid var(--rule)}
+.ptab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border:0;border-bottom:2px solid transparent;background:none;color:var(--ink-2);font:700 1rem var(--display);letter-spacing:.03em;cursor:pointer;transition:color .18s,border-color .18s}
+.ptab:hover{color:var(--ink)}
+.ptab[aria-selected=true]{border-bottom-color:var(--blue);color:var(--ink)}
+.ptab small{font:600 0.75rem/1.5 var(--ui);letter-spacing:0;padding:1px 8px;border-radius:999px;background:var(--tray);color:var(--ink)}
+.ptab[aria-selected=true] small{background:var(--blue);color:var(--on-blue)}
+.pub-card .pub-st{margin-top:auto;padding-top:10px}
+.pub-empty-tab{padding:24px 0;color:var(--ink-2)}
+
 /* Responsive */
 @media (max-width:1179px){
   .tb{position:static}
@@ -505,10 +549,15 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
   .adm-head .sbar .sb{flex:1}
   .adm-tabs [role=tab]{flex:1;padding:0 8px;font-size:0.9375rem;text-align:center}
   .adm-count{margin-left:0;flex-basis:100%}
+  .pub-prof-body{grid-template-columns:minmax(0,1fr)}
+  .pub-prof-av{flex-direction:row;align-items:center}
+  .pub-av-acts{flex-direction:row;flex-wrap:wrap}
+  .phead{padding:16px}
+  .ptab{flex:1;justify-content:center}
 }
 @media (prefers-reduced-motion:reduce){
   /* Keep colour feedback (state still reads); drop travel, spin and sheen. A busy toolbar key shows a filled background instead of spinning. */
-  .btn:hover,.btn-auth:hover,.key:hover,.btn:active,.btn-auth:active,.key:active,.sb:active,.dens button:active{transform:none!important}
+  .btn:hover,.btn-auth:hover,.key:hover,.btn:active,.btn-auth:active,.key:active,.sb:active,.dens button:active,.pcard:hover{transform:none!important}
   .key svg,.btn svg,.sb svg{transition:none!important;transform:none!important;animation:none!important}
   .btn.pri,.key.add{background-image:none;transition:background-color .15s}
   .sb[aria-busy=true]{background:var(--tray)}
