@@ -171,6 +171,7 @@ async function reloadData() {
   page.kits.forEach((k) => kits.set(k.id, k));
   $('#main').innerHTML = catalogueMain({ facets, filters: f, dbTotal: all.total, ...page, owned });
   syncDensity();
+  observeMore();
 }
 
 /* Catalogue: the form holds the filter state; the URL mirrors it */
@@ -198,10 +199,30 @@ function appendCards(box, r) {
   const m = $('.more', box);
   m.hidden = grid.children.length >= r.total;
   $('span', m).textContent = `${grid.children.length} sur ${r.total}`;
+  observeMore();
 }
 let seq = 0;
+let loadingMore = false;
+let moreObs = null;
+function observeMore() {
+  moreObs?.disconnect();
+  moreObs = null;
+  if (view !== 'catalogue' || !('IntersectionObserver' in globalThis)) return;
+  const m = $('#results .more');
+  if (!m || m.hidden) return;
+  moreObs = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting) && !restoring && !loadingMore) load(true);
+    },
+    { rootMargin: '400px 0px' },
+  );
+  moreObs.observe(m);
+}
 async function load(append = false) {
+  if (append && (loadingMore || restoring || $('#results')?.getAttribute('aria-busy') === 'true')) return;
   if (!priceOk()) return;
+  if (!append) loadingMore = false;
+  else loadingMore = true;
   const f = filters();
   const p = new URLSearchParams(f);
   if (!append) {
@@ -224,16 +245,25 @@ async function load(append = false) {
     $('#count').textContent = kitsLabel(r.total);
     const chips = $('#active-chips');
     if (chips) chips.innerHTML = activeChips(f);
-    if (!append) return void (box.innerHTML = results({ ...r, owned }, f));
+    if (!append) {
+      box.innerHTML = results({ ...r, owned }, f);
+      observeMore();
+      return;
+    }
     appendCards(box, r);
     if ($('.more', box).hidden) $('button', grid.children[shown])?.focus();
   } catch (e) {
     if (my !== seq) return;
+    moreObs?.disconnect();
+    moreObs = null;
     // "Afficher plus" keeps the cards already loaded.
     if (append) toast(`Chargement impossible : ${e.message}`);
     else box.innerHTML = `<p class="nores err" role="alert">Chargement impossible : ${esc(e.message)}</p>`;
   } finally {
-    if (my === seq) box.removeAttribute('aria-busy');
+    if (my === seq) {
+      if (append) loadingMore = false;
+      box.removeAttribute('aria-busy');
+    }
     syncDensity();
   }
 }
@@ -395,7 +425,10 @@ if (view === 'catalogue') {
       }
       syncDensity();
       scrollTo(0, saved.scrollY);
+      observeMore();
     })();
+  } else {
+    observeMore();
   }
 }
 // Kit page: « ← Catalogue Maquettes » goes back when we came from the catalogue (restores filters and position); otherwise it follows its href.
@@ -645,6 +678,7 @@ on('click', '[data-act=verify]', async (b) => {
       const next = focusOrder(ids, ids.indexOf(id)).map((i) => $(`.card[data-kit="${i}"] [data-act=photo]`)).find(Boolean);
       (next || $('#main')).focus();
     }
+    observeMore();
   } else if (live && k) {
     live.outerHTML = card(k, owned[id]);
     $(`.card[data-kit="${id}"] [data-act=photo]`)?.focus();
