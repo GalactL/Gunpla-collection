@@ -168,7 +168,7 @@ async function reloadData() {
     copies = await api('GET', '/api/copies');
     return renderLedger();
   }
-  if (!all.total || view === 'kit') return;
+  if (!all.total || view !== 'catalogue') return;
   // Rebuild the whole block (facets included), keeping the current filter state.
   const f = $('#filters') ? filters() : {};
   const [facets, page] = await Promise.all([facetsFor(f.franchise), api('GET', `/api/kits?${new URLSearchParams({ ...f, limit: PAGE })}`)]);
