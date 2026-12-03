@@ -118,7 +118,7 @@ test('mode serveur : GET /admin anonyme -> 302 /, non-admin -> 403, admin -> 200
   });
 });
 
-test('mode serveur : / et /collection omettent .sbar et contiennent le lien /admin', async () => {
+test('mode serveur : / et /collection omettent .sbar et n\'exposent /admin qu\'aux admins', async () => {
   await withServerApp(async ({ db, get }) => {
     const bossId = addUser(db, { providerId: 'boss', displayName: 'Boss' });
     const bossCookie = cookieOf(db, bossId);
@@ -130,8 +130,13 @@ test('mode serveur : / et /collection omettent .sbar et contiennent le lien /adm
         assert.ok(!res.text.includes('id="act-import"'), `${path} omits #act-import in server mode`);
         assert.ok(!res.text.includes('class="sbar"'), `${path} omits .sbar in server mode`);
         assert.ok(res.text.includes('id="sync-status"'), `${path} keeps #sync-status`);
-        assert.ok(res.text.includes('href="/admin"'), `${path} contains /admin nav link`);
-        assert.ok(res.text.includes('data-nav="admin"'), `${path} marks admin nav link`);
+        if (cookie) {
+          assert.ok(res.text.includes('href="/admin"'), `${path} contains /admin nav link for admin`);
+          assert.ok(res.text.includes('data-nav="admin"'), `${path} marks admin nav link for admin`);
+        } else {
+          assert.ok(!res.text.includes('href="/admin"'), `${path} omits /admin nav link for anonymous`);
+          assert.ok(!res.text.includes('data-nav="admin"'), `${path} omits admin nav marker for anonymous`);
+        }
       }
     }
   });

@@ -6,6 +6,7 @@ import catalogueRoutes from '../catalogue/routes.js';
 import { listCopies, ownerOf, ownerWhere } from '../collection/service.js';
 import { getProfile, getPublicCollection, listPublicCollections } from '../profile/service.js';
 import { ICON, PAGE, SORTS, catalogueMain, collectionMain, collectionsDirectoryMain, esc, kitMain, kitsLabel, publicCollectionMain } from '../../public/render.js';
+import { LABELS } from '../auth/oauth.js';
 
 const PUBLIC = fileURLToPath(new URL('../../public/', import.meta.url));
 const TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml', woff2: 'font/woff2' };
@@ -34,17 +35,48 @@ ${sbarHtml()}
 <section id="panel-collections" role="tabpanel" aria-labelledby="tab-collections" class="adm-panel" hidden></section>`;
 }
 
-function shell({ view, title, h, main, boot, updating, serverMode = false }) {
+function loginMain(providers) {
+  const links = providers
+    .map((p) => `<a class="btn" href="/auth/${esc(p.id)}/start">Se connecter avec ${esc(p.label)}</a>`)
+    .join('');
+  return `<section class="titlecard login-card" aria-labelledby="login-h">
+<h1 id="login-h">Connexion</h1>
+<p>Connectez-vous pour gérer votre collection personnelle de maquettes. Le catalogue reste consultable sans compte.</p>
+<div class="login-acts">${links}</div>
+</section>`;
+}
+
+function collectionInviteMain(providers) {
+  const links = providers
+    .map((p) => `<a class="btn" href="/auth/${esc(p.id)}/start">Se connecter avec ${esc(p.label)}</a>`)
+    .join('');
+  return `<section class="titlecard" aria-labelledby="inv-h">
+<h2 id="inv-h">Ma collection est personnelle</h2>
+<p>Connectez-vous pour suivre vos kits souhaités, possédés et montés. Le catalogue reste consultable sans compte.</p>
+<div class="kph-acts">${links || '<a class="btn" href="/login">Log in</a>'}</div>
+</section>`;
+}
+
+function shell({ view, title, h, main, boot, updating, serverMode = false, user = null }) {
   const tab = (v, href, label, n, id) =>
     `<a href="${href}"${v === view || (v === 'catalogue' && view === 'kit') ? ' aria-current="page"' : ''}>${label} <small id="${id}">${n.toLocaleString('fr-FR')}</small></a>`;
+  const who = user ? (user.admin ? 'admin' : 'user') : 'anon';
+  const htmlAttrs = serverMode ? ` lang="fr" data-mode="server" data-who="${who}"` : ' lang="fr"';
   const collectionsTab = serverMode
     ? `<a href="/collections"${view === 'collections' || view === 'public-collection' ? ' aria-current="page"' : ''}>Collections</a>`
     : '';
-  const adminTab = serverMode ? `<a href="/admin" data-nav="admin"${view === 'admin' ? ' aria-current="page"' : ''}>Administration</a>` : '';
+  const adminTab = serverMode && user?.admin ? `<a href="/admin" data-nav="admin"${view === 'admin' ? ' aria-current="page"' : ''}>Administration</a>` : '';
+  const authNav = serverMode
+    ? `<div class="auth-nav" role="group" aria-label="Compte">${
+        user
+          ? `<span class="acct-name">${esc(user.displayName)}</span><button type="button" class="btn-auth logout" id="logout">Log out</button>`
+          : `<a class="btn-auth login" href="/login"${view === 'login' ? ' aria-current="page"' : ''}>Log in</a>`
+      }</div>`
+    : '';
   const status = h.at ? `Importé le ${new Date(h.at).toLocaleDateString('fr-FR')} · ${kitsLabel(h.kits)}` : 'Catalogue jamais importé';
-  const script = view === 'admin' ? '/assets/admin.js' : '/assets/app.js';
+  const script = view === 'admin' ? '/assets/admin.js' : view === 'login' ? '/assets/account.js' : '/assets/app.js';
   return `<!doctype html>
-<html lang="fr">
+<html${htmlAttrs}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -61,7 +93,7 @@ function shell({ view, title, h, main, boot, updating, serverMode = false }) {
 <nav class="tabs" aria-label="Vues">${tab('catalogue', '/', 'Catalogue Maquettes', h.kits, 'n-kits')}${tab('collection', '/collection', 'Ma collection', h.copies, 'n-copies')}${collectionsTab}${adminTab}</nav>
 <div class="sync">
 <p id="sync-status" role="status">${updating ? "Mise à jour en cours… La navigation reste possible." : status}</p>
-${serverMode ? '' : sbarHtml()}
+${serverMode ? authNav : sbarHtml()}
 </div>
 </header>
 <div class="stripe" id="stripe"${updating ? "" : " hidden"}></div>
@@ -82,6 +114,9 @@ function send(res, html) {
 
 export default function routes(router, { db, auto = {}, authConfig = { serverMode: false } }) {
   const serverMode = Boolean(authConfig?.serverMode);
+  const providers = serverMode
+    ? Object.keys(authConfig.providers || {}).map((id) => ({ id, label: LABELS[id] ?? id }))
+    : [];
   // The catalogue API handlers, called in-process, so the first page is exactly what /api/kits returns.
   const api = {};
   catalogueRoutes({ add: (method, path, fn) => (api[`${method} ${path}`] = fn) }, { db });
@@ -111,7 +146,7 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
     const owned = Object.fromEntries(db.prepare(`SELECT kit_id, COUNT(*) AS n FROM copies ${w} GROUP BY kit_id`).all(...a).map((r) => [r.kit_id, r.n]));
     const h = header(o);
     const main = catalogueMain({ facets: api['GET /api/kits/facets'](req, res, { query: new URLSearchParams(filters) }), filters, dbTotal: h.kits, ...page, owned });
-    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(o), copyTotal: h.copies }, serverMode }));
+    send(res, shell({ view: 'catalogue', updating: auto.running, title: 'Catalogue Maquettes', h, main, boot: { kits: page.kits, owned, places: places(o), copyTotal: h.copies }, serverMode, user: req.user ?? null }));
   });
 
   router.add('GET', '/kit/:id', (req, res, { params }) => {
@@ -122,7 +157,7 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
     const copies = listCopies(db, o).filter((c) => c.kit_id === id);
     const h = header(o);
     const owned = { [id]: copies.length };
-    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(o), copyTotal: h.copies }, serverMode }));
+    send(res, shell({ view: 'kit', updating: auto.running, title: kit.title, h, main: kitMain(kit, copies), boot: { kits: [kit], owned, places: places(o), copyTotal: h.copies }, serverMode, user: req.user ?? null }));
   });
 
   router.add('GET', '/collection', (req, res) => {
@@ -130,18 +165,29 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
     const copies = listCopies(db, o);
     const h = header(o);
     const profile = serverMode && req.user ? getProfile(db, req.user.id) : null;
+    const main = serverMode && !req.user ? collectionInviteMain(providers) : collectionMain(copies, { serverMode, profile });
     send(res, shell({
       view: 'collection',
       updating: auto.running,
       title: 'Ma collection',
       h,
-      main: collectionMain(copies, { serverMode, profile }),
+      main,
       boot: { copies, places: places(o), copyTotal: h.copies, ...(profile ? { profile } : {}) },
       serverMode,
+      user: req.user ?? null,
     }));
   });
 
   if (serverMode) {
+    router.add('GET', '/login', (req, res) => {
+      if (req.user) {
+        res.writeHead(302, { location: '/', 'cache-control': 'no-store' });
+        return res.end();
+      }
+      const h = header(ownerOf(null));
+      send(res, shell({ view: 'login', updating: auto.running, title: 'Connexion', h, main: loginMain(providers), boot: {}, serverMode: true, user: null }));
+    });
+
     const idOf = (raw) => (/^[1-9]\d{0,14}$/.test(String(raw ?? '')) ? Number(raw) : 0);
 
     router.add('GET', '/collections', (req, res) => {
@@ -156,6 +202,7 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
         main: collectionsDirectoryMain(users),
         boot: { collections: users },
         serverMode: true,
+        user: req.user ?? null,
       }));
     });
 
@@ -174,6 +221,7 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
         main: publicCollectionMain(data, tab),
         boot: { publicCollection: data, tab },
         serverMode: true,
+        user: req.user ?? null,
       }));
     });
 
@@ -185,7 +233,7 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
       if (!req.user.admin) throw new HttpError(403, 'Réservé à l’administrateur');
       const o = ownerOf(req.user);
       const h = header(o);
-      send(res, shell({ view: 'admin', updating: auto.running, title: 'Administration', h, main: adminMain(), boot: { me: { id: req.user.id } }, serverMode: true }));
+      send(res, shell({ view: 'admin', updating: auto.running, title: 'Administration', h, main: adminMain(), boot: { me: { id: req.user.id } }, serverMode: true, user: req.user }));
     });
   }
 
