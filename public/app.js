@@ -1,4 +1,4 @@
-import { PAGE, card, photoMedia, focusOrder, missTray, nextImage, shown, catalogueMain, editorHtml, emptyCollection, esc, gradeList, kitsLabel, ledger, parsePrice, priceDone, results, seriesOptions } from './render.js';
+import { PAGE, activeChips, card, photoPanel, tray, focusOrder, missTray, nextImage, shown, catalogueMain, editorHtml, emptyCollection, esc, gradeList, kitsLabel, ledger, parsePrice, priceDone, results, seriesOptions } from './render.js';
 import { chunks, fromCatalogue, keyOf, parseSaved } from './position.js';
 import './account.js'; // barre de connexion et droits : sans effet en mode local
 
@@ -223,6 +223,8 @@ async function load(append = false) {
     if (my !== seq) return;
     r.kits.forEach((k) => kits.set(k.id, k));
     $('#count').textContent = kitsLabel(r.total);
+    const chips = $('#active-chips');
+    if (chips) chips.innerHTML = activeChips(f);
     if (!append) return void (box.innerHTML = results({ ...r, owned }, f));
     appendCards(box, r);
     if ($('.more', box).hidden) $('button', grid.children[shown])?.focus();
@@ -273,7 +275,40 @@ on('change', '#filters [name^=price_]', () => (syncPlates(), load()));
 on('submit', '#filters', (f, e) => (e.preventDefault(), load()));
 let debounce;
 on('input', '#filters [name=q]', () => (clearTimeout(debounce), (debounce = setTimeout(load, 250))));
-on('click', '.filt-toggle', (b) => b.setAttribute('aria-expanded', form().classList.toggle('open')));
+const closeFilt = (restore = false) => {
+  const f = form();
+  if (!f?.classList.contains('open')) return;
+  f.classList.remove('open');
+  $('.filt-toggle', f)?.setAttribute('aria-expanded', 'false');
+  if (restore) $('.filt-toggle', f)?.focus();
+};
+on('click', '.filt-toggle', (b) => {
+  const open = form().classList.toggle('open');
+  b.setAttribute('aria-expanded', String(open));
+  if (open) $('#facets [data-act=close-filt]')?.focus();
+});
+on('click', '[data-act=close-filt]', () => closeFilt(true));
+document.addEventListener('keydown', (e) => e.key === 'Escape' && form()?.classList.contains('open') && closeFilt(true));
+on('click', '[data-clear-facet]', (b) => {
+  const f = form();
+  const { clearFacet: k, clearVal: v } = b.dataset;
+  if (k === 'grade') {
+    f.elements.grade.value = gradeList(f.elements.grade.value).filter((x) => x !== v).join(',');
+  } else if (k === 'price') {
+    f.elements.price_min.value = '';
+    f.elements.price_max.value = '';
+  } else if (k === 'uncertain' || k === 'new' || k === 'removed') {
+    f.elements[k].checked = false;
+  } else {
+    f.elements[k].value = '';
+    if (k === 'franchise') {
+      f.elements.series.value = '';
+      facetsFor().then((fc) => (f.elements.series.innerHTML = seriesOptions(fc.series, ''))).catch(() => {});
+    }
+  }
+  syncPlates();
+  load();
+});
 on('click', '[data-act=clear]', () => {
   for (const k of ['q', 'grade', 'scale', 'franchise', 'series', 'price_min', 'price_max']) form().elements[k].value = '';
   for (const k of ['uncertain', 'new', 'removed']) form().elements[k].checked = false;
@@ -402,12 +437,86 @@ on('click', '[data-act=wish]', async (b) => {
 });
 on('click', '[data-act=add]', (b) => openEditor('add', kitOf(b), `.card[data-kit="${kitOf(b).id}"] [data-act=add]`));
 
-// Kit page: redraw the photo block in place, put the focus back on its main button, say what happened.
+// Kit page: redraw the photo and status bar in place, put the focus back on its main button, say what happened.
 function rerenderKit(k, focus, msg) {
-  $('.kmedia').innerHTML = photoMedia(k);
-  ($(`.kmedia ${focus}`) || $('#main')).focus();
+  $('.kmedia').innerHTML = tray(k, k.id);
+  $('.kph-wrap').innerHTML = photoPanel(k);
+  ($(`.kph-wrap ${focus}`) || $('#main')).focus();
   toast(msg);
 }
+
+/* Kit page: click on photo to open zoom lightbox; wheel to zoom, drag to pan, close via X, backdrop, or Escape */
+const lb = $('#lightbox');
+const lbImg = lb && $('#lb-img', lb);
+let zoomTrigger = null;
+let zScale = 1, zX = 0, zY = 0, drag = null, dragged = false;
+const applyZoom = () => {
+  if (!lbImg) return;
+  if (zScale <= 1) (zX = 0), (zY = 0);
+  lbImg.style.transform = zScale > 1 ? `translate(${zX}px, ${zY}px) scale(${zScale})` : '';
+  lbImg.style.cursor = zScale > 1 ? (drag ? 'grabbing' : 'grab') : 'zoom-in';
+};
+const openZoom = (img) => {
+  if (!lb || !img) return;
+  zoomTrigger = img.closest('.tray');
+  zScale = 1;
+  drag = null;
+  dragged = false;
+  lbImg.src = img.currentSrc || img.src;
+  lbImg.alt = img.alt;
+  applyZoom();
+  lb.showModal();
+  $('[data-act=close-zoom]', lb)?.focus();
+};
+const closeZoom = () => {
+  if (!lb?.open) return;
+  lb.close();
+  zScale = 1;
+  drag = null;
+  applyZoom();
+  zoomTrigger?.focus();
+  zoomTrigger = null;
+};
+on('click', '.kmedia .tray img', openZoom);
+on('click', '[data-act=close-zoom]', closeZoom);
+lb?.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zScale = Math.min(4, Math.max(1, +(zScale + (e.deltaY < 0 ? 0.25 : -0.25)).toFixed(2)));
+  applyZoom();
+}, { passive: false });
+lbImg?.addEventListener('dblclick', () => {
+  zScale = zScale > 1 ? 1 : 2;
+  applyZoom();
+});
+lbImg?.addEventListener('pointerdown', (e) => {
+  if (zScale <= 1 || e.button) return;
+  drag = { x: e.clientX - zX, y: e.clientY - zY };
+  dragged = false;
+  lbImg.setPointerCapture(e.pointerId);
+  applyZoom();
+});
+lbImg?.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  dragged = true;
+  zX = e.clientX - drag.x;
+  zY = e.clientY - drag.y;
+  applyZoom();
+});
+lbImg?.addEventListener('pointerup', () => {
+  if (!drag) return;
+  drag = null;
+  applyZoom();
+});
+lb?.addEventListener('click', (e) => {
+  if (dragged) return void (dragged = false);
+  if (e.target === lb) closeZoom();
+});
+lb?.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeZoom();
+  }
+});
 
 /* « Marquer comme lu » (kit page): the badge and the button go away in place, focus moves to the next key on the page */
 on('click', '[data-act=read]', async (b) => {
