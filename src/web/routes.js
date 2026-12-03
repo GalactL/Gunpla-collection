@@ -45,6 +45,7 @@ function shell({ view, title, h, main, boot, updating }) {
 <main id="main" tabindex="-1">${main}</main>
 <div id="toast" class="toast" role="status"></div>
 <dialog id="editor" class="panel" aria-labelledby="ed-h"><div class="frame"><form id="ed-form" class="inner" novalidate></form></div></dialog>
+<dialog id="lightbox" class="lightbox" aria-label="Aperçu agrandi de la photo"><button type="button" class="x" data-act="close-zoom" aria-label="Fermer l’aperçu">×</button><img id="lb-img" alt=""></dialog>
 <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
 <script type="application/json" id="boot">${json(boot)}</script>
 </body>

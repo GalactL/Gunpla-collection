@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { addKit, startApp, tmpDataDir } from '../helpers/index.js';
-import { catalogueMain, editorHtml, parsePrice } from '../../public/render.js';
+import { activeChips, catalogueMain, editorHtml, parsePrice } from '../../public/render.js';
 
 let tmp, app, kitA, kitB;
 const get = async (path) => {
@@ -124,13 +124,13 @@ test('pourcentage mal formé dans l’URL : 400 JSON, pas 500', async () => {
   assert.match(res.type, /json/);
 });
 
-test('badge franchise sur chaque kit du catalogue et de la collection, filtre franchise depuis l’URL', async () => {
+test('filtre franchise sur le catalogue et badge franchise dans la collection', async () => {
   const k = addKit(app.db, 3, 'Going Merry');
   app.db.prepare("UPDATE kits SET franchise = 'One Piece', series = NULL WHERE id = ?").run(k);
   await app.api('POST', '/api/copies', { kitId: k, status: 'souhaite' });
   const cat = await get('/');
-  assert.match(cat.text, /<span class="tag">One Piece<\/span><\/p>/); // pas de « Série · — »
-  assert.match(cat.text, /<span class="tag">Gundam<\/span> Série · <b>Gundam<\/b>/);
+  assert.doesNotMatch(cat.text, /<span class="tag">(?:Gundam|One Piece)<\/span>/);
+  assert.doesNotMatch(cat.text, /Série · <b>Gundam<\/b>/);
   const only = await get('/?franchise=One%20Piece');
   assert.match(only.text, /Going Merry/);
   assert.ok(!only.text.includes('Fazz Ver.Ka'));
@@ -156,4 +156,27 @@ test('shell : la phrase d\'état précède les boutons Catalogue, Photos, Prix',
   assert.equal(text.split('id="sync-status"').length, 2, 'un seul #sync-status');
   assert.ok(st > at(/<div class="sync">/) && st < at(/<div class="sbar"/));
   assert.ok(at(/id="act-import"/) < at(/id="act-photos"/) && at(/id="act-photos"/) < at(/id="act-prices"/));
+});
+
+test('disposition Option A : rail latéral, tiroir mobile et puces de filtres actifs', () => {
+  assert.equal(activeChips({}), '');
+  const chips = activeChips({ grade: 'HG,RG', scale: '1/144', price_min: '2000', new: '1' });
+  assert.match(chips, /data-clear-facet="grade" data-clear-val="HG"/);
+  assert.match(chips, /data-clear-facet="grade" data-clear-val="RG"/);
+  assert.match(chips, /data-clear-facet="scale" data-clear-val="1\/144"/);
+  assert.match(chips, /data-clear-facet="price"/);
+  assert.match(chips, /data-clear-facet="new"/);
+  assert.match(chips, /data-act="clear"/);
+  const html = catalogueMain({
+    facets: { scales: [{ value: '1/144' }], grades: [{ value: 'HG' }], series: [], franchises: [] },
+    filters: { grade: 'HG' },
+    dbTotal: 1,
+    kits: [],
+    total: 0,
+    owned: {},
+  });
+  assert.match(html, /class="cat-layout"/);
+  assert.match(html, /<aside class="rail" id="facets"/);
+  assert.match(html, /data-act="close-filt"/);
+  assert.match(html, /id="active-chips"/);
 });

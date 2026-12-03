@@ -148,15 +148,17 @@ export function cardPrice(k) {
 export const okDot = (k) =>
   shown(k) && !k.photo_uncertain ? '<span class="ok" role="img" aria-label="Photo vérifiée" title="Photo vérifiée"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></span>' : '';
 
-// Fixed-height rows (grade + price, title, marker, spec, caption) keep the buttons aligned across a grid row.
+// Card layout: full-bleed tray with overlay grade/scale badges, title, and footer (price + compact icon keys).
 export function card(k, owned = 0) {
   const t = `k${k.id}`;
-  return `<article class="card" data-kit="${k.id}">${tray(k, k.id).replace(/<\/div>$/, `${okDot(k)}</div>`)}
-<div class="prow">${plate(k, 'lg')}${cardPrice(k)}</div>
+  const badges = `${plate(k, 'ov')}${okDot(k)}`;
+  return `<article class="card" data-kit="${k.id}">${tray(k, k.id).replace(/<\/div>$/, `${badges}</div>`)}
+<div class="cbody">
 <h2 class="ttl" id="${t}"><a href="/kit/${k.id}">${esc(k.title)}</a></h2>
-<p class="spec">${k.removed ? goneTag : ''}${k.is_new ? newTag : ''}<span class="tag">${esc(k.franchise ?? 'Autre')}</span>${k.series ? ` Série · <b>${esc(k.series)}</b>` : ''}</p>
+${k.removed || k.is_new ? `<div class="meta-row">${k.removed ? goneTag : ''}${k.is_new ? newTag : ''}</div>` : ''}
 <p class="mark">${owned ? `Dans ma collection · ${owned}` : ''}</p>
-<div class="acts">${actions(t)}</div>
+<div class="cfoot">${cardPrice(k)}<div class="acts">${actions(t)}</div></div>
+</div>
 </article>`;
 }
 
@@ -200,6 +202,23 @@ export const seriesOptions = (series, selected) => options(series, selected, 'To
 export const densityPicker = () =>
   `<div class="dens" role="group" aria-label="Cartes par ligne"><span class="lab" aria-hidden="true">Zoom</span><button type="button" class="zoom" data-zoom="-1" aria-label="Moins de cartes par ligne">−</button><button type="button" class="zoom" data-zoom="1" aria-label="Plus de cartes par ligne">+</button><button type="button" data-cols="" aria-pressed="true">Auto<span class="vh"> : nombre de cartes adapté à la largeur</span></button></div>`;
 
+// Active filter chips shown above the gallery so applied facets can be cleared in one click.
+export function activeChips(f = {}) {
+  const chips = [];
+  for (const g of gradeList(f.grade)) chips.push(['grade', g, g]);
+  if (f.scale) chips.push(['scale', f.scale, f.scale]);
+  if (f.franchise) chips.push(['franchise', f.franchise, f.franchise]);
+  if (f.series) chips.push(['series', f.series, f.series]);
+  if (f.price_min || f.price_max) chips.push(['price', '', `Prix${priceRange(f)}`]);
+  if (f.uncertain) chips.push(['uncertain', '1', 'Photos à vérifier']);
+  if (f.new) chips.push(['new', '1', 'Nouveautés']);
+  if (f.removed) chips.push(['removed', '1', 'Supprimés']);
+  if (!chips.length) return '';
+  return `${chips
+    .map(([k, v, label]) => `<button type="button" class="chip" data-clear-facet="${k}" data-clear-val="${esc(v)}" aria-label="Retirer le filtre ${esc(label)}">${esc(label)} <span aria-hidden="true">×</span></button>`)
+    .join('')}<button type="button" class="lk chip-clear" data-act="clear">Effacer</button>`;
+}
+
 export function catalogueMain({ facets, filters: f = {}, dbTotal, ...page }) {
   if (!dbTotal) {
     return `<h1 class="vh">Catalogue Maquettes</h1>${titleCard(
@@ -213,33 +232,34 @@ export function catalogueMain({ facets, filters: f = {}, dbTotal, ...page }) {
   const active = ['scale', 'franchise', 'series', 'uncertain', 'new', 'removed'].filter((k) => f[k]).length + gradeList(f.grade).length + (f.price_min || f.price_max ? 1 : 0);
   const sort = f.sort || 'recent';
   return `<h1 class="vh">Catalogue Maquettes</h1>
-<form class="strip" id="filters" action="/" method="get" role="search" aria-label="Filtrer le catalogue">
+<form class="cat-layout" id="filters" action="/" method="get" role="search" aria-label="Filtrer le catalogue">
+<aside class="rail" id="facets" aria-label="Filtres du catalogue">
+<div class="rail-head"><h2>Filtres</h2><button type="button" class="x" data-act="close-filt" aria-label="Fermer les filtres">×</button></div>
+<input type="hidden" name="scale" value="${esc(f.scale)}"><input type="hidden" name="grade" value="${esc(gradeList(f.grade).join(','))}">
+<div class="fsec" role="group" aria-labelledby="l-grade"><span class="lab" id="l-grade">Grade</span><div class="pgrid">${grades.map((g) => plateBtn('grade', g.value, gradeList(f.grade).includes(g.value))).join('')}</div></div>
+<div class="fsec" role="group" aria-labelledby="l-scale"><span class="lab" id="l-scale">Échelle</span><div class="pgrid">${scales.map((s) => plateBtn('scale', s.value, s.value === f.scale)).join('')}</div></div>
+<label class="fsec"><span class="lab">Franchise</span><select class="fld" name="franchise">${options(facets.franchises ?? [], f.franchise, 'Toutes les franchises')}</select></label>
+<label class="fsec"><span class="lab">Série</span><select class="fld" name="series">${seriesOptions(facets.series, f.series)}</select></label>
+<div class="fsec price" role="group" aria-labelledby="l-price"><span class="lab" id="l-price">Prix (€)</span><div class="prow-in"><label><span class="vh">Prix min (€)</span><input class="fld" name="price_min" inputmode="decimal" autocomplete="off" placeholder="Min" value="${f.price_min ? eur(Number(f.price_min)) : ''}" aria-describedby="price-err"></label><span aria-hidden="true">–</span><label><span class="vh">Prix max (€)</span><input class="fld" name="price_max" inputmode="decimal" autocomplete="off" placeholder="Max" value="${f.price_max ? eur(Number(f.price_max)) : ''}" aria-describedby="price-err"></label></div><p class="err" id="price-err" role="alert"></p></div>
+<div class="fsec flags">
+<label class="chk"><input type="checkbox" name="uncertain" value="1"${f.uncertain ? ' checked' : ''}> Photos à vérifier</label>
+<label class="chk"><input type="checkbox" name="new" value="1"${f.new ? ' checked' : ''}> Nouveautés (<span id="nnew">${facets.news ?? 0}</span>)</label>
+<label class="chk"><input type="checkbox" name="removed" value="1"${f.removed ? ' checked' : ''}> Supprimés (<span id="nrem">${facets.removed ?? 0}</span>)</label>
+</div>
+</aside>
+<div class="canvas">
+<div class="toolbar">
 <input class="fld q" type="search" name="q" value="${esc(f.q)}" placeholder="Rechercher un kit ou une série" aria-label="Rechercher un kit ou une série">
 <div class="count"><span id="count" aria-live="polite">${kitsLabel(page.total)}</span>${densityPicker()}</div>
 <label class="sort"><span class="vh">Tri</span><select class="fld" name="sort">${SORTS.map(
     ([v, l]) => `<option value="${v}"${v === sort ? ' selected' : ''}>Tri : ${l}</option>`,
   ).join('')}</select></label>
 <button type="button" class="btn filt-toggle" aria-expanded="false" aria-controls="facets">Filtres<span id="nfilt">${active ? ` (${active})` : ''}</span></button>
-<div class="facets" id="facets">
-<input type="hidden" name="scale" value="${esc(f.scale)}"><input type="hidden" name="grade" value="${esc(gradeList(f.grade).join(','))}">
-<div class="band">
-<div class="grp" role="group" aria-labelledby="l-grade"><span class="lab" id="l-grade">Grade</span>${grades.map((g) => plateBtn('grade', g.value, gradeList(f.grade).includes(g.value))).join('')}</div>
-<div class="grp" role="group" aria-labelledby="l-scale"><span class="lab" id="l-scale">Échelle</span>${scales.map((s) => plateBtn('scale', s.value, s.value === f.scale)).join('')}</div>
 </div>
-<div class="band">
-<label class="grp"><span class="lab">Franchise</span><select class="fld" name="franchise">${options(facets.franchises ?? [], f.franchise, 'Toutes les franchises')}</select></label>
-<label class="grp"><span class="lab">Série</span><select class="fld" name="series">${seriesOptions(facets.series, f.series)}</select></label>
-<div class="grp price" role="group" aria-labelledby="l-price"><span class="lab" id="l-price">Prix</span><label><span class="vh">Prix min (€)</span><input class="fld" name="price_min" inputmode="decimal" autocomplete="off" placeholder="Prix min (€)" value="${f.price_min ? eur(Number(f.price_min)) : ''}" aria-describedby="price-err"></label><span aria-hidden="true">–</span><label><span class="vh">Prix max (€)</span><input class="fld" name="price_max" inputmode="decimal" autocomplete="off" placeholder="Prix max (€)" value="${f.price_max ? eur(Number(f.price_max)) : ''}" aria-describedby="price-err"></label></div>
-<div class="grp flags">
-<label class="chk"><input type="checkbox" name="uncertain" value="1"${f.uncertain ? ' checked' : ''}> Photos à vérifier</label>
-<label class="chk"><input type="checkbox" name="new" value="1"${f.new ? ' checked' : ''}> Nouveautés (<span id="nnew">${facets.news ?? 0}</span>)</label>
-<label class="chk"><input type="checkbox" name="removed" value="1"${f.removed ? ' checked' : ''}> Supprimés (<span id="nrem">${facets.removed ?? 0}</span>)</label>
+<div class="chips" id="active-chips" aria-label="Filtres actifs">${activeChips(f)}</div>
+<div id="results">${results(page, f)}</div>
 </div>
-</div>
-<p class="err" id="price-err" role="alert"></p>
-</div>
-</form>
-<div id="results">${results(page, f)}</div>`;
+</form>`;
 }
 
 export function row(c, nth) {
@@ -312,21 +332,20 @@ ${add ? '' : '<div class="ed-del"><button type="button" class="btn warn" data-ac
 }
 
 // Photo status panel of the kit page: colour + icon + words say whether the photo was checked (never colour alone).
-function photoPanel(k, t) {
+export function photoPanel(k, t = `k${k.id}`) {
   const replace = (cls) => `<button type="button" class="${cls}" data-act="photo" aria-describedby="${t}">Remplacer par ma photo</button>`;
   if (!shown(k))
-    return `<div class="kph none" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h"><b>Aucune photo</b></p><p class="kpn">Ajoutez la vôtre pour reconnaître ce kit d’un coup d’œil.</p><div class="kph-acts">${`<button type="button" class="btn sm" data-act="photo" aria-describedby="${t}">Ajouter ma photo</button>`}</div></div>`;
+    return `<div class="kph none" role="group" aria-labelledby="kph-h"><div class="kph-main"><p class="kph-h" id="kph-h"><b>Aucune photo</b></p><p class="kpn">Ajoutez la vôtre pour reconnaître ce kit d’un coup d’œil.</p></div><div class="kph-acts"><button type="button" class="btn sm" data-act="photo" aria-describedby="${t}">Ajouter ma photo</button></div></div>`;
   if (k.photo_kind === 'user')
-    return `<div class="kph mine" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h">${okDot(k)}<b>Ma photo</b></p><div class="kph-acts">${replace('btn sm')}</div></div>`;
+    return `<div class="kph mine" role="group" aria-labelledby="kph-h"><div class="kph-main"><p class="kph-h" id="kph-h">${okDot(k)}<b>Ma photo</b></p></div><div class="kph-acts">${replace('btn sm')}</div></div>`;
   const from = linkOf(k) ? 'Image liée depuis le web' : 'Illustration trouvée automatiquement';
   if (k.photo_uncertain)
-    return `<div class="kph warn" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h"><span class="ic" aria-hidden="true">!</span><b>Photo non vérifiée</b><span class="tag">À vérifier</span></p><p class="kpn">${from} : elle peut ne pas correspondre à ce kit. Comparez-la, puis confirmez-la ou remplacez-la par la vôtre.</p><div class="kph-acts"><button type="button" class="btn sm blue" data-act="verify">Photo vérifiée<span class="vh"> : ${esc(k.title)}</span></button>${replace('btn sm')}</div></div>`;
-  return `<div class="kph ok-s" role="group" aria-labelledby="kph-h"><p class="kph-h" id="kph-h">${okDot(k)}<b>Photo vérifiée</b></p><p class="kpn">${from}, confirmée.</p><div class="kph-acts">${replace('btn sm')}</div></div>`;
+    return `<div class="kph warn" role="group" aria-labelledby="kph-h"><div class="kph-main"><p class="kph-h" id="kph-h"><span class="ic" aria-hidden="true">!</span><b>Photo non vérifiée</b><span class="tag">À vérifier</span></p><p class="kpn">${from} : elle peut ne pas correspondre à ce kit. Comparez-la, puis confirmez-la ou remplacez-la par la vôtre.</p></div><div class="kph-acts"><button type="button" class="btn sm blue" data-act="verify">Photo vérifiée<span class="vh"> : ${esc(k.title)}</span></button>${replace('btn sm')}</div></div>`;
+  return `<div class="kph ok-s" role="group" aria-labelledby="kph-h"><div class="kph-main"><p class="kph-h" id="kph-h">${okDot(k)}<b>Photo vérifiée</b></p><p class="kpn">— ${from}, confirmée.</p></div><div class="kph-acts">${replace('btn sm')}</div></div>`;
 }
-// Photo + status panel of the kit page, re-rendered in place after an upload or a check (no page reload).
+// Photo + status panel helper.
 export const photoMedia = (k, t = `k${k.id}`) => `${tray(k, k.id)}${photoPanel(k, t)}`;
 // Dedicated page of one kit. `copies` = the copies of this kit (list rows from the service).
-// Reading order: where it is (breadcrumb) > what it is (grade, title) > what it costs > what to do > details > my copies.
 export function kitMain(k, copies = []) {
   const t = `k${k.id}`;
   const facts = [
@@ -342,12 +361,12 @@ export function kitMain(k, copies = []) {
   const when = shortDate(k.price_checked_at);
   const priced = k.price_state === 'priced' && Number.isInteger(c) && c >= 0;
   const off = k.price_state === 'unavailable';
-  const note = [priced && k.price_source === 'vendeur' ? 'chez un vendeur' : null, (priced || off) && when ? `relevé le ${when}` : null].filter(Boolean).join(' · ');
+  const subParts = [priced && k.price_source === 'vendeur' ? 'Chez un vendeur' : null, (priced || off) && when ? `Relevé le ${when}` : null].filter(Boolean);
   const price =
     priced || off || href
-      ? `<section class="kprice" aria-labelledby="kp-h"><h2 class="sec" id="kp-h">Prix catalogue</h2>${
+      ? `<section class="kprice" aria-labelledby="kp-h"><h2 class="${subParts.length ? 'sec' : 'vh'}" id="kp-h">${subParts.length ? esc(subParts.join(' · ')) : 'Prix'}</h2><div class="kprice-line">${
           priced ? `<p class="kp"><b>${money(c)}</b></p>` : off ? '<p class="kp off"><b>Indisponible</b></p>' : ''
-        }${note ? `<p class="kpn">${esc(note.charAt(0).toUpperCase() + note.slice(1))}</p>` : ''}${href ? `<p class="kpl">${canalAnchor(k, href)}</p>` : ''}</section>`
+        }${href ? `<p class="kpl">${canalAnchor(k, href)}</p>` : ''}</div></section>`
       : '';
   const mine = copies.length
     ? `<section class="kcopies" aria-labelledby="kc-h"><h2 class="sec" id="kc-h">Dans ma collection · ${copies.length}</h2><ul>${copies
@@ -356,11 +375,14 @@ export function kitMain(k, copies = []) {
     : '';
   return `<nav class="crumb" aria-label="Fil d’Ariane"><a href="/">← Catalogue Maquettes</a></nav>
 <article class="card kit" data-kit="${k.id}">
-<div class="kmedia">${photoMedia(k, t)}</div>
-<div class="kinfo">${k.removed ? `<p class="kban" role="note">${goneTag} Ce kit n'est plus au catalogue Canal BD.</p>` : ''}<header class="khead">${plate(k)}<h1 class="kt" id="${t}">${esc(k.title)}</h1><p class="mark">${copies.length ? `Dans ma collection · ${copies.length}` : ''}</p></header>
-${readRow(k)}${price}
-<div class="acts">${actions(t)}</div>
-<section class="kfacts" aria-labelledby="kf-h"><h2 class="sec" id="kf-h">Fiche</h2><dl class="facts">${facts.map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl></section>
-${mine}</div>
+<div class="kit-hero">
+<div class="kmedia">${tray(k, k.id)}</div>
+<div class="kinfo">${k.removed ? `<p class="kban" role="note">${goneTag} Ce kit n'est plus au catalogue Canal BD.</p>` : ''}<header class="khead"><div class="kbadges">${plate(k, 'kplate')}<span class="kmeta-tag">${esc(k.franchise ?? 'Autre')}${k.series ? ` — ${esc(k.series)}` : ''}</span></div><h1 class="kt" id="${t}">${esc(k.title)}</h1><p class="mark">${copies.length ? `Dans ma collection · ${copies.length}` : ''}</p>${readRow(k)}</header>
+<div class="kprice-row">${price}<div class="acts">${actions(t)}</div></div>
+</div>
+</div>
+<section class="kfacts" aria-labelledby="kf-h"><h2 class="vh" id="kf-h">Fiche</h2><dl class="facts">${facts.map(([a, b]) => `<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl></section>
+<div class="kph-wrap">${photoPanel(k, t)}</div>
+${mine}
 </article>`;
 }
