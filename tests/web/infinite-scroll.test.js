@@ -45,6 +45,7 @@ async function bootApp({
   const observers = [];
   const scrollCalls = [];
   const replaceStateCalls = [];
+  const focusCalls = [];
   const storage = new Map();
   if (savedPos) storage.set('pos:/', JSON.stringify(savedPos));
 
@@ -106,7 +107,12 @@ async function bootApp({
     append(...nodes) {
       this.children.push(...nodes);
     }
-    focus() {}
+    focus() {
+      focusCalls.push(this);
+    }
+    contains(el) {
+      return el === this;
+    }
     closest(sel) {
       if (this._matches?.(sel)) return this;
       return null;
@@ -128,7 +134,13 @@ async function bootApp({
     });
     grid.insertAdjacentHTML = (_pos, html) => {
       const matches = html.match(/<article class="card"/g) || [];
-      for (const _ of matches) grid.children.push(new FakeEl('article'));
+      for (const _ of matches) {
+        const card = new FakeEl('article');
+        const btn = new FakeEl('button');
+        btn._card = card;
+        card.querySelector = (sel) => (sel === 'button' ? btn : null);
+        grid.children.push(card);
+      }
     };
     return grid;
   }
@@ -142,6 +154,7 @@ async function bootApp({
     btn._matches = (sel) => sel === '[data-act=more]';
     more._span = span;
     more._btn = btn;
+    more.contains = (el) => el === more || el === btn;
     more.querySelector = (sel) => (sel === 'span' ? span : sel === 'button' ? btn : null);
     return more;
   }
@@ -235,6 +248,7 @@ async function bootApp({
   const fakeDocument = {
     body: { dataset: { view } },
     documentElement: new FakeEl('html'),
+    activeElement: null,
     referrer: '',
     createElement: (tag) => new FakeEl(tag),
     querySelector(sel) {
@@ -353,6 +367,10 @@ async function bootApp({
     toastEl,
     formEl,
     scrollCalls,
+    focusCalls,
+    setActiveElement: (el) => {
+      fakeDocument.activeElement = el;
+    },
     clickMore: () => dispatchDoc('click', moreEl._btn),
     submitFilters: () => dispatchDoc('submit', formEl),
     cleanup() {
@@ -578,5 +596,49 @@ test('compatibilité position.js : attend la fin de restauration back_forward av
     assert.ok(ctx.activeObserver(), 'observer armed after position restore completes');
   } finally {
     ctx.cleanup();
+  }
+});
+
+test('ne vole pas le focus à la dernière page via IntersectionObserver mais le déplace si le focus est dans .more', async () => {
+  // 1. Automatic intersection on the last page must not call .focus()
+  const autoCtx = await bootApp({
+    view: 'catalogue',
+    initialCount: 2,
+    total: 4,
+    fetchImpl: async () => jsonResponse({ kits: [makeKit(3), makeKit(4)], total: 4 }),
+  });
+
+  try {
+    autoCtx.setActiveElement(null);
+    autoCtx.activeObserver().trigger(true);
+    await flush();
+
+    assert.equal(autoCtx.getGrid().children.length, 4);
+    assert.equal(autoCtx.getMore().hidden, true);
+    assert.equal(autoCtx.focusCalls.length, 0, 'auto-append on last page must not steal focus');
+  } finally {
+    autoCtx.cleanup();
+  }
+
+  // 2. Activating .more when focus is inside .more transfers focus to the first newly appended card
+  const manualCtx = await bootApp({
+    view: 'catalogue',
+    initialCount: 2,
+    total: 4,
+    withObserver: false,
+    fetchImpl: async () => jsonResponse({ kits: [makeKit(3), makeKit(4)], total: 4 }),
+  });
+
+  try {
+    manualCtx.setActiveElement(manualCtx.getMore()._btn);
+    manualCtx.clickMore();
+    await flush();
+
+    assert.equal(manualCtx.getGrid().children.length, 4);
+    assert.equal(manualCtx.getMore().hidden, true);
+    assert.equal(manualCtx.focusCalls.length, 1, 'manual .more activation with focus inside .more moves focus');
+    assert.equal(manualCtx.focusCalls[0]._card, manualCtx.getGrid().children[2]);
+  } finally {
+    manualCtx.cleanup();
   }
 });

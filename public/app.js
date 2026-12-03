@@ -250,8 +250,9 @@ async function load(append = false) {
       observeMore();
       return;
     }
+    const focusInMore = $('.more', box)?.contains(document.activeElement);
     appendCards(box, r);
-    if ($('.more', box).hidden) $('button', grid.children[shown])?.focus();
+    if (focusInMore && $('.more', box).hidden && grid.children[shown]) $('button', grid.children[shown])?.focus();
   } catch (e) {
     if (my !== seq) return;
     moreObs?.disconnect();
