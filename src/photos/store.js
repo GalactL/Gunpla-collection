@@ -30,7 +30,7 @@ export function readRaw(req, max = MAX_BYTES) {
 }
 
 // Image type from magic bytes only (never trust Content-Type or file names).
-function detectExt(b) {
+export function detectExt(b) {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
   if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
   if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'webp';
@@ -38,6 +38,7 @@ function detectExt(b) {
 }
 
 export const photosDir = (dataDir) => join(dataDir, 'photos');
+export const avatarsDir = (dataDir) => join(dataDir, 'avatars');
 export const getPhoto = (db, kitId) => db.prepare('SELECT * FROM photos WHERE kit_id = ?').get(kitId);
 
 // Shared by the catalogue and the collection: JOIN image_links as l (and photos as p) to use these.
@@ -115,7 +116,7 @@ export function savePhoto({ db, dataDir, kitId, bytes, kind, sourceUrl = null, u
 
 export const getUserPhoto = (db, userId, kitId) => db.prepare('SELECT * FROM user_photos WHERE user_id = ? AND kit_id = ?').get(userId, kitId);
 
-const rmFile = (dir, file) => {
+export const rmFile = (dir, file) => {
   const path = join(dir, basename(file));
   if (existsSync(path)) unlinkSync(path);
 };
