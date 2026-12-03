@@ -393,11 +393,14 @@ main{padding:28px var(--gut) 56px}
 /* Comptes (mode serveur) : contrôles de session SSR dans .tb et page /login ; droits posés SSR sur <html> */
 .auth-nav{display:inline-flex;align-items:center;gap:10px;flex:none}
 .acct-name{max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.8125rem;font-weight:600;color:var(--ink)}
-.btn-auth{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border:0;font:700 0.875rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);transition:background-color .15s,color .15s,transform .12s}
-.btn-auth.login{background:var(--red);color:var(--on-red)}
-.btn-auth.login:hover{background:color-mix(in srgb,var(--red) 86%,var(--ink))}
-.btn-auth.logout{background:var(--ink);color:var(--paper)}
-.btn-auth.logout:hover{background:color-mix(in srgb,var(--ink) 84%,var(--paper))}
+.btn-auth{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border:1px solid transparent;background:transparent;font:700 0.875rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;transition:color .15s,transform .12s}
+.btn-auth::before{content:"";position:absolute;inset:0;z-index:-1;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);transition:background-color .15s}
+.btn-auth.login{color:var(--on-red)}
+.btn-auth.login::before{background:var(--red)}
+.btn-auth.login:hover::before{background:color-mix(in srgb,var(--red) 86%,var(--ink))}
+.btn-auth.logout{color:var(--paper)}
+.btn-auth.logout::before{background:var(--ink)}
+.btn-auth.logout:hover::before{background:color-mix(in srgb,var(--ink) 84%,var(--paper))}
 .btn-auth:not(:disabled):hover{transform:translateY(-1px)}
 .btn-auth:not(:disabled):active{transform:translateY(1px) scale(.98)}
 .btn-auth:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
