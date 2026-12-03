@@ -390,10 +390,21 @@ main{padding:28px var(--gut) 56px}
   .spec{display:none}
 }
 
-/* Comptes (mode serveur) : barre de connexion sous les onglets ; droits posés par account.js sur <html> (rien en mode local) */
-.acct{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px;font-size:0.8125rem;color:var(--ink-2)}
-a[data-nav="admin"]{display:none}
-html[data-mode="server"][data-who="admin"] a[data-nav="admin"]{display:flex}
+/* Comptes (mode serveur) : contrôles de session SSR dans .tb et page /login ; droits posés SSR sur <html> */
+.auth-nav{display:inline-flex;align-items:center;gap:10px;flex:none}
+.acct-name{max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.8125rem;font-weight:600;color:var(--ink)}
+.btn-auth{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border:0;font:700 0.875rem/1 var(--display);letter-spacing:.05em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);transition:background-color .15s,color .15s,transform .12s}
+.btn-auth.login{background:var(--red);color:var(--on-red)}
+.btn-auth.login:hover{background:color-mix(in srgb,var(--red) 86%,var(--ink))}
+.btn-auth.logout{background:var(--ink);color:var(--paper)}
+.btn-auth.logout:hover{background:color-mix(in srgb,var(--ink) 84%,var(--paper))}
+.btn-auth:not(:disabled):hover{transform:translateY(-1px)}
+.btn-auth:not(:disabled):active{transform:translateY(1px) scale(.98)}
+.btn-auth:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.btn-auth:disabled,.btn-auth[aria-disabled=true]{opacity:.55;cursor:not-allowed}
+.login-card{max-width:540px;margin:24px auto;border-radius:0;clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%)}
+.login-card h1{font:700 2.25rem/1.1 var(--display);letter-spacing:.02em}
+.login-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
 html:not([data-mode=server]) .srv,
 html[data-who=anon] :is([data-act=wish],[data-act=add],[data-act=read],[data-act=readall],[data-act=photo],[data-act=unphoto],.mark),
 html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=verify]){display:none}
@@ -440,6 +451,7 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
   .tb{grid-template-columns:minmax(0,1fr)}
   .sync{flex-wrap:wrap;justify-content:stretch}
   #sync-status{flex:1 1 14rem;text-align:left}
+  .auth-nav{margin-left:auto}
   .sbar{flex:1 1 auto}
   .sbar .sb{flex:1}
 }
@@ -471,7 +483,7 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
   .chk{min-height:44px}
   .grid{grid-template-columns:repeat(var(--mc,2),minmax(0,1fr));gap:24px 12px}
   .dens .lab{display:none}
-  .btn,.lk,.pbtn,.fld,.sb,.dens button,.crumb a,.sfilter button,.btn.sm,.toast .btn,#sync-status .lk,.c-kit .ttl{min-height:44px}
+  .btn,.btn-auth,.lk,.pbtn,.fld,.sb,.dens button,.crumb a,.sfilter button,.btn.sm,.toast .btn,#sync-status .lk,.c-kit .ttl{min-height:44px}
   .cbar .q{margin-left:0;flex:1 1 100%;width:auto}
   .ledger thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .ledger thead tr{display:block;width:1px;overflow:hidden}
@@ -493,7 +505,7 @@ html:is([data-who=anon],[data-who=user]) :is(.sbar,[data-act=import],[data-act=v
 }
 @media (prefers-reduced-motion:reduce){
   /* Keep colour feedback (state still reads); drop travel, spin and sheen. A busy toolbar key shows a filled background instead of spinning. */
-  .btn:hover,.key:hover,.btn:active,.key:active,.sb:active,.dens button:active{transform:none!important}
+  .btn:hover,.btn-auth:hover,.key:hover,.btn:active,.btn-auth:active,.key:active,.sb:active,.dens button:active{transform:none!important}
   .key svg,.btn svg,.sb svg{transition:none!important;transform:none!important;animation:none!important}
   .btn.pri,.key.add{background-image:none;transition:background-color .15s}
   .sb[aria-busy=true]{background:var(--tray)}
