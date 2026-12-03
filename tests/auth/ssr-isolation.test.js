@@ -65,3 +65,46 @@ test('B ne reçoit rien de A ni de la ligne sans propriétaire ; A reçoit les s
 test('listCopies sans propriétaire lève (fail-closed)', () => {
   assert.throws(() => listCopies(app.db), TypeError);
 });
+
+test('/collections et /collections/:id : aucune fuite d’utilisateur privé, banni ou de champs privés', async () => {
+  const pubId = addUser('pub-member');
+  const banId = addUser('banned-member');
+  app.db.prepare("UPDATE users SET is_public = 1, bio = 'Bio publique' WHERE id = ?").run(pubId);
+  app.db.prepare("UPDATE users SET is_public = 1, bio = 'Bio bannie', banned_at = '2026-02-01' WHERE id = ?").run(banId);
+  app.db
+    .prepare(
+      "INSERT INTO copies (kit_id, status, notes, price_cents, purchased_on, purchased_at, created_at, user_id) VALUES (?, 'possede', 'secret-note-pub', 44444, '2026-03-15', 'secret-lieu-pub', '2026-01-01', ?)",
+    )
+    .run(kit, pubId);
+  app.db
+    .prepare(
+      "INSERT INTO copies (kit_id, status, notes, price_cents, purchased_on, purchased_at, created_at, user_id) VALUES (?, 'souhaite', 'secret-note-ban', 55555, '2026-03-16', 'secret-lieu-ban', '2026-01-01', ?)",
+    )
+    .run(kit, banId);
+
+  const dir = await get(null, '/collections');
+  assert.equal(dir.status, 200);
+  assert.ok(dir.text.includes('pub-member'));
+  assert.ok(!dir.text.includes('banned-member'));
+  assert.ok(!dir.text.includes('Bio bannie'));
+  assert.ok(!dir.text.includes('>a<') && !dir.text.includes('"displayName":"a"'));
+  assert.ok(!dir.text.includes('"displayName":"b"'));
+  assert.deepEqual(leaks(dir.text, ['A', 'B', 'N']), []);
+  for (const secret of ['secret-note-pub', 'secret-lieu-pub', '44444', '2026-03-15', 'secret-note-ban', '55555']) {
+    assert.ok(!dir.text.includes(secret), `/collections ne doit pas contenir ${secret}`);
+  }
+
+  // Utilisateur privé (a) et utilisateur banni : 404
+  const aRow = app.db.prepare("SELECT id FROM users WHERE provider_id = 'a'").get();
+  assert.equal((await get(null, `/collections/${aRow.id}`)).status, 404);
+  assert.equal((await get(B, `/collections/${aRow.id}`)).status, 404);
+  assert.equal((await get(null, `/collections/${banId}`)).status, 404);
+
+  // Utilisateur public : 200 mais aucune donnée privée dans le HTML ni dans #boot
+  const pub = await get(null, `/collections/${pubId}`);
+  assert.equal(pub.status, 200);
+  assert.deepEqual(leaks(pub.text, ['A', 'B', 'N']), []);
+  for (const secret of ['secret-note-pub', 'secret-lieu-pub', '44444', '2026-03-15', '"purchased_on"', '"purchased_at"', '"price_cents"', '"notes"']) {
+    assert.ok(!pub.text.includes(secret), `/collections/${pubId} ne doit pas contenir ${secret}`);
+  }
+});

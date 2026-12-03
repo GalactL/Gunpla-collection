@@ -12,6 +12,7 @@ import { startAutoUpdate } from './update.js';
 import { loadAuthConfig } from './auth/config.js';
 import authRoutes from './auth/routes.js';
 import adminRoutes from './admin/routes.js';
+import profileRoutes from './profile/routes.js';
 import me from './auth/me.js';
 
 // Returns { server, db, dataDir, close() }; caller does server.listen(port).
@@ -26,6 +27,7 @@ export function createServer({ dataDir, allowedHosts, authConfig = loadAuthConfi
   if (authConfig.serverMode) {
     authRoutes(router, ctx);
     adminRoutes(router, ctx);
+    profileRoutes(router, ctx);
   }
   router.add('GET', '/api/update/status', () => auto);
   const server = createHttpServer((req, res) => router.handle(req, res));

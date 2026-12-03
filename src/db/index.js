@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL,
   is_admin INTEGER NOT NULL DEFAULT 0,
   banned_at TEXT,
+  is_public INTEGER NOT NULL DEFAULT 0,
+  bio TEXT NOT NULL DEFAULT '',
+  avatar_file TEXT,
   UNIQUE(provider, provider_id)
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -131,6 +134,9 @@ function migrate(db) {
     for (const [col, type] of [
       ['is_admin', 'INTEGER NOT NULL DEFAULT 0'],
       ['banned_at', 'TEXT'],
+      ['is_public', 'INTEGER NOT NULL DEFAULT 0'],
+      ['bio', "TEXT NOT NULL DEFAULT ''"],
+      ['avatar_file', 'TEXT'],
     ]) {
       if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = ?").get(col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
     }

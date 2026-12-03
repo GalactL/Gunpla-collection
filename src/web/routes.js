@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { HttpError } from '../routes/index.js';
 import catalogueRoutes from '../catalogue/routes.js';
 import { listCopies, ownerOf, ownerWhere } from '../collection/service.js';
-import { ICON, PAGE, SORTS, catalogueMain, collectionMain, esc, kitMain, kitsLabel } from '../../public/render.js';
+import { getProfile, getPublicCollection, listPublicCollections } from '../profile/service.js';
+import { ICON, PAGE, SORTS, catalogueMain, collectionMain, collectionsDirectoryMain, esc, kitMain, kitsLabel, publicCollectionMain } from '../../public/render.js';
 
 const PUBLIC = fileURLToPath(new URL('../../public/', import.meta.url));
 const TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml', woff2: 'font/woff2' };
@@ -36,6 +37,9 @@ ${sbarHtml()}
 function shell({ view, title, h, main, boot, updating, serverMode = false }) {
   const tab = (v, href, label, n, id) =>
     `<a href="${href}"${v === view || (v === 'catalogue' && view === 'kit') ? ' aria-current="page"' : ''}>${label} <small id="${id}">${n.toLocaleString('fr-FR')}</small></a>`;
+  const collectionsTab = serverMode
+    ? `<a href="/collections"${view === 'collections' || view === 'public-collection' ? ' aria-current="page"' : ''}>Collections</a>`
+    : '';
   const adminTab = serverMode ? `<a href="/admin" data-nav="admin"${view === 'admin' ? ' aria-current="page"' : ''}>Administration</a>` : '';
   const status = h.at ? `Importé le ${new Date(h.at).toLocaleDateString('fr-FR')} · ${kitsLabel(h.kits)}` : 'Catalogue jamais importé';
   const script = view === 'admin' ? '/assets/admin.js' : '/assets/app.js';
@@ -54,7 +58,7 @@ function shell({ view, title, h, main, boot, updating, serverMode = false }) {
 <body data-view="${view}">
 <a class="skip" href="#main">Aller au contenu</a>
 <header class="tb">
-<nav class="tabs" aria-label="Vues">${tab('catalogue', '/', 'Catalogue Maquettes', h.kits, 'n-kits')}${tab('collection', '/collection', 'Ma collection', h.copies, 'n-copies')}${adminTab}</nav>
+<nav class="tabs" aria-label="Vues">${tab('catalogue', '/', 'Catalogue Maquettes', h.kits, 'n-kits')}${tab('collection', '/collection', 'Ma collection', h.copies, 'n-copies')}${collectionsTab}${adminTab}</nav>
 <div class="sync">
 <p id="sync-status" role="status">${updating ? "Mise à jour en cours… La navigation reste possible." : status}</p>
 ${serverMode ? '' : sbarHtml()}
@@ -125,10 +129,54 @@ export default function routes(router, { db, auto = {}, authConfig = { serverMod
     const o = ownerOf(req.user);
     const copies = listCopies(db, o);
     const h = header(o);
-    send(res, shell({ view: 'collection', updating: auto.running, title: 'Ma collection', h, main: collectionMain(copies), boot: { copies, places: places(o), copyTotal: h.copies }, serverMode }));
+    const profile = serverMode && req.user ? getProfile(db, req.user.id) : null;
+    send(res, shell({
+      view: 'collection',
+      updating: auto.running,
+      title: 'Ma collection',
+      h,
+      main: collectionMain(copies, { serverMode, profile }),
+      boot: { copies, places: places(o), copyTotal: h.copies, ...(profile ? { profile } : {}) },
+      serverMode,
+    }));
   });
 
   if (serverMode) {
+    const idOf = (raw) => (/^[1-9]\d{0,14}$/.test(String(raw ?? '')) ? Number(raw) : 0);
+
+    router.add('GET', '/collections', (req, res) => {
+      const o = ownerOf(req.user);
+      const h = header(o);
+      const users = listPublicCollections(db);
+      send(res, shell({
+        view: 'collections',
+        updating: auto.running,
+        title: 'Collections publiques',
+        h,
+        main: collectionsDirectoryMain(users),
+        boot: { collections: users },
+        serverMode: true,
+      }));
+    });
+
+    router.add('GET', '/collections/:id', (req, res, { params, query }) => {
+      const id = idOf(params.id);
+      const data = id ? getPublicCollection(db, id) : null;
+      if (!data) throw new HttpError(404, 'Collection introuvable');
+      const tab = query.get('tab') === 'wishlist' ? 'wishlist' : 'collection';
+      const o = ownerOf(req.user);
+      const h = header(o);
+      send(res, shell({
+        view: 'public-collection',
+        updating: auto.running,
+        title: data.user.displayName,
+        h,
+        main: publicCollectionMain(data, tab),
+        boot: { publicCollection: data, tab },
+        serverMode: true,
+      }));
+    });
+
     router.add('GET', '/admin', (req, res) => {
       if (!req.user) {
         res.writeHead(302, { location: '/', 'cache-control': 'no-store' });
